@@ -364,10 +364,20 @@ function renderDataTable(search = '') {
 
 
 function renderFileList() {
- document.getElementById('fileList').innerHTML = `
-   <p><strong>Model:</strong> ${escapeHtml(state.modelFileName ?? 'None')}</p>
-   <p><strong>Data:</strong> ${escapeHtml(state.dataFileName ?? 'None')}</p>
- `;
+  const fileList = document.getElementById('fileList');
+
+  if (!fileList) return;
+
+  // If a part folder was loaded, main.js owns this panel because it includes
+  // the folder summary and active dataset dropdown. Do not overwrite it here.
+  if (state.dataFiles && state.dataFiles.length > 0) {
+    return;
+  }
+
+  fileList.innerHTML = `
+    <p><strong>Model:</strong> ${state.modelFileName ?? 'None'}</p>
+    <p><strong>Data:</strong> ${state.dataFileName ?? 'None'}</p>
+  `;
 }
 
 
