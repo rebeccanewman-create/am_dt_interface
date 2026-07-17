@@ -1,4 +1,12 @@
-.DS_Store
-.vscode/
-node_modules/
-*.log
+.venv/
+raw/
+processed/
+models/
+*.avi
+*.AVI
+*.tif
+*.tiff
+*.zip
+*.h5
+*.hdf5
+*.pkl
