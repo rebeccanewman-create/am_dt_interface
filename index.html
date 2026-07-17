@@ -1,189 +1,514 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
- <meta charset="UTF-8" />
- <meta name="viewport" content="width=device-width, initial-scale=1.0" />
- <title>AM Digital Twin Explorer</title>
- <link rel="stylesheet" href="./style.css" />
- <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
- <script type="importmap">
-   {
-     "imports": {
-       "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
-       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
-     }
-   }
- </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AM Digital Twin Explorer</title>
+
+  <link rel="stylesheet" href="./style.css" />
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #151d2c;
+      --border: rgba(148, 163, 184, 0.25);
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+
+    .topbar {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0 1.25rem;
+      background: linear-gradient(180deg, #172033, #111827);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar h1 {
+      margin: 0;
+      font-size: 1.15rem;
+    }
+
+    .topbar p {
+      margin: 0.2rem 0 0;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .top-actions {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .top-actions button {
+      width: auto;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.8rem;
+    }
+
+    .app-layout {
+      height: calc(100vh - 64px);
+      display: grid;
+      grid-template-columns: 360px minmax(0, 1fr);
+      gap: 1rem;
+      padding: 1rem;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      overflow-y: auto;
+      padding-right: 0.25rem;
+    }
+
+    .workspace {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: minmax(420px, 1fr) auto;
+      gap: 1rem;
+      overflow: hidden;
+    }
+
+    .panel,
+    .viewer-shell,
+    .frame-shell {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    .panel {
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+
+    .panel h2,
+    .frame-shell h2 {
+      margin: 0 0 0.8rem;
+      font-size: 0.9rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #cbd5e1;
+    }
+
+    .viewer-shell {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: #05070c;
+    }
+
+    .viewer-header {
+      min-height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.75rem 1rem;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .viewer-header h2 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .viewer-header p {
+      margin: 0.25rem 0 0;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    #viewerContainer {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: #000;
+    }
+
+    #viewerContainer canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    .frame-shell {
+      padding: 1rem;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .heatmap-layout {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) 320px;
+      gap: 1rem;
+      align-items: start;
+    }
+
+    #meltPoolHeatmapCanvas {
+      width: 100%;
+      max-width: 500px;
+      height: auto;
+      background: #050814;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    #meltPoolFrameImage {
+      width: 100%;
+      max-width: 320px;
+      min-height: 180px;
+      object-fit: contain;
+      background: #000;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    label {
+      display: block;
+      margin: 0.75rem 0 0.35rem;
+      color: #dbeafe;
+      font-size: 0.85rem;
+    }
+
+    input,
+    select,
+    button {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      padding: 0.6rem 0.7rem;
+      font: inherit;
+    }
+
+    input[type="range"] {
+      padding: 0;
+    }
+
+    input[type="checkbox"] {
+      width: auto;
+      margin-right: 0.5rem;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    .file-drop {
+      display: block;
+      padding: 1rem;
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      background: var(--panel-2);
+    }
+
+    .file-drop span {
+      display: block;
+      font-weight: 700;
+      margin-bottom: 0.25rem;
+    }
+
+    .file-drop input {
+      margin-top: 0.8rem;
+    }
+
+    .file-drop small,
+    .note {
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.4;
+    }
+
+    .file-list {
+      margin-top: 0.75rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      max-height: 160px;
+      overflow-y: auto;
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+    }
+
+    .metadata-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+
+    .metadata-item {
+      padding: 0.65rem;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      min-width: 0;
+    }
+
+    .metadata-item span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.72rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .metadata-item strong {
+      display: block;
+      overflow-wrap: anywhere;
+      font-size: 0.85rem;
+    }
+
+    .legacy-hidden {
+      display: none !important;
+    }
+
+    @media (max-width: 1000px) {
+      body {
+        overflow: auto;
+      }
+
+      .app-layout {
+        height: auto;
+        display: block;
+      }
+
+      .workspace {
+        display: block;
+      }
+
+      .viewer-shell {
+        height: 70vh;
+        margin-bottom: 1rem;
+      }
+
+      .heatmap-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
+
 <body>
- <div class="app-shell">
-   <header class="topbar">
-     <div>
-       <h1>AM Digital Twin Explorer</h1>
-       <p>CAD + experimental data viewer for additive manufacturing specimens</p>
-     </div>
-     <div class="top-actions">
-       <button id="themeToggle" class="secondary-btn">Toggle Theme</button>
-       <button id="screenshotBtn" class="primary-btn">Save Screenshot</button>
-     </div>
-   </header>
+  <header class="topbar">
+    <div>
+      <h1>AM Digital Twin Explorer</h1>
+      <p>Melt pool intensity/spreading overlay for the overhang part build</p>
+    </div>
 
+    <div class="top-actions">
+      <button id="themeToggle" type="button">Toggle Theme</button>
+      <button id="fullscreenBtn" type="button">Fullscreen Viewer</button>
+    </div>
+  </header>
 
-   <aside class="sidebar left-panel">
-     <section class="panel">
- <h2>Project Files</h2>
+  <main class="app-layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Project Files</h2>
 
+        <label class="file-drop" for="partFolderInput">
+          <span>Choose Part Folder</span>
+          <small>
+            Select the folder containing your STL, processed melt pool CSV, and extracted frame images.
+          </small>
 
- <label class="file-drop" for="partFolderInput">
-   <span>Choose Part Folder</span>
-   <small>Folder may contain manifest.json, CAD, and data files</small>
-   <input id="partFolderInput" type="file" webkitdirectory multiple />
- </label>
+          <input id="partFolderInput" type="file" webkitdirectory multiple />
+        </label>
 
+        <input id="modelInput" type="file" accept=".stl,.glb,.gltf" hidden />
+        <input id="dataInput" type="file" accept=".csv,.json,.txt" hidden />
 
- <input id="modelInput" type="file" accept=".stl,.glb,.gltf" hidden />
- <input id="dataInput" type="file" accept=".csv,.json,.txt" hidden />
+        <div id="fileList" class="file-list"></div>
+      </section>
 
+      <section class="panel">
+        <h2>3D Melt Pool Overlay</h2>
 
- <div id="fileList" class="file-list"></div>
-</section>
+        <p class="note">
+          Shows melt pool intensity/spreading points on the STL by part and layer range.
+        </p>
 
+        <label for="stlPartSelect">
+          <strong>Part</strong>
+        </label>
+        <select id="stlPartSelect">
+          <option value="1">Part 1</option>
+          <option value="2">Part 2</option>
+          <option value="3">Part 3</option>
+          <option value="4">Part 4</option>
+        </select>
 
-     <section class="panel">
-       <h2>Viewer Controls</h2>
-       <div class="button-grid">
-         <button id="resetCameraBtn">Reset</button>
-         <button id="isoCameraBtn">Iso</button>
-         <button id="frontCameraBtn">Front</button>
-         <button id="topCameraBtn">Top</button>
-       </div>
-       <label class="switch-row"><input id="wireframeToggle" type="checkbox" /> Wireframe</label>
-       <label class="switch-row"><input id="autorotateToggle" type="checkbox" /> Auto-rotate</label>
-       <label class="switch-row"><input id="transparentToggle" type="checkbox" /> Transparent model</label>
-     </section>
+        <div class="row-2">
+          <div>
+            <label for="stlStartLayerInput">
+              <strong>Start Layer</strong>
+            </label>
+            <input id="stlStartLayerInput" type="number" min="1" max="250" value="1" />
+          </div>
 
+          <div>
+            <label for="stlEndLayerInput">
+              <strong>End Layer</strong>
+            </label>
+            <input id="stlEndLayerInput" type="number" min="1" max="250" value="1" />
+          </div>
+        </div>
 
-     <section class="panel">
-       <h2>Overlay</h2>
-       <select id="overlaySelect">
- <option value="none">None</option>
- <option value="force">Force / Load if detected</option>
- <option value="elongation">Elongation / Position if detected</option>
- <option value="stress">Stress if detected</option>
- <option value="strain">Strain if detected</option>
- <option value="numeric1">Numeric Column 1</option>
- <option value="numeric2">Numeric Column 2</option>
- <option value="numeric3">Numeric Column 3</option>
- <option value="numeric4">Numeric Column 4</option>
-</select>
-<p id="overlayReadout" class="note">
- No overlay active.
-</p>
-       <p class="note">These overlays are global experimental indicators, not local FEA stress fields.</p>
-       <div class="legend">
-         <span>Low</span><div class="legend-bar"></div><span>High</span>
-       </div>
-     </section>
+        <label for="stlLayerSlider">
+          <strong>End Layer Slider: <span id="stlLayerLabel">1–1</span></strong>
+        </label>
+        <input id="stlLayerSlider" type="range" min="1" max="250" value="1" />
 
+        <label for="stlColorBy">
+          <strong>Color By</strong>
+        </label>
+        <select id="stlColorBy">
+          <option value="heatmapValue">Combined heatmap value</option>
+          <option value="intensityScore">Intensity score</option>
+          <option value="spreadingScore">Spreading score</option>
+          <option value="meanIntensity">Mean intensity</option>
+          <option value="hotAreaPx">Hot area / spreading pixels</option>
+        </select>
 
-     <section class="panel">
-       <h2>Future Data Plug-ins</h2>
-       <ul class="compact-list">
-         <li>HDF5 sensor logs</li>
-         <li>SysML exports</li>
-         <li>FEA node stress maps</li>
-         <li>Thermal/porosity maps</li>
-       </ul>
-     </section>
-   </aside>
+        <label for="stlPointSize">
+          <strong>Point Size</strong>
+        </label>
+        <input id="stlPointSize" type="range" min="0.02" max="0.4" step="0.01" value="0.1" />
 
+        <label>
+          <input id="stlModelVisibleToggle" type="checkbox" checked />
+          Show STL model
+        </label>
 
-   <main class="main-area">
-     <section class="viewer-card">
-       <div class="viewer-toolbar">
-         <div>
-           <strong id="viewerTitle">specimen.stl</strong>
-           <span id="viewerStatus">Loading default model...</span>
-         </div>
-         <button id="fullscreenBtn">Fullscreen Viewer</button>
-       </div>
-       <div id="viewerContainer" class="viewer-container"></div>
-     </section>
+        <p id="stlOverlayStatus" class="note">
+          Load a part folder to show the 3D melt pool overlay.
+        </p>
 
+        <div id="stlOverlayReadout" class="metadata-list"></div>
+      </section>
+    </aside>
 
-     <section class="playback-card">
-       <div class="playback-header">
-         <div>
-           <h2>Experiment Playback</h2>
-           <p id="playbackStatus">Load data to replay measurements.</p>
-         </div>
-         <div class="playback-buttons">
-           <button id="playBtn">Play</button>
-           <button id="pauseBtn">Pause</button>
-         </div>
-       </div>
-       <input id="timelineSlider" type="range" min="0" max="0" value="0" />
-       <div id="currentPoint" class="current-point"></div>
-     </section>
+    <section class="workspace">
+      <section class="viewer-shell">
+        <div class="viewer-header">
+          <div>
+            <h2 id="viewerTitle">No model loaded</h2>
+            <p id="viewerStatus">Choose a part folder to begin.</p>
+          </div>
+        </div>
 
+        <div id="viewerContainer"></div>
+      </section>
 
-     <section class="charts-grid">
-       <article class="chart-card"><h3>Force vs Elongation</h3><canvas id="forceElongationChart"></canvas></article>
-       <article class="chart-card"><h3>Force vs Time</h3><canvas id="forceTimeChart"></canvas></article>
-       <article class="chart-card"><h3>Position vs Time</h3><canvas id="positionTimeChart"></canvas></article>
-       <article class="chart-card"><h3>Stress-Strain</h3><canvas id="stressStrainChart"></canvas></article>
-     </section>
-   </main>
+      <section class="frame-shell">
+        <h2>Melt Pool Frame Viewer</h2>
 
+        <p class="note">
+          Shows the frame-by-frame melt pool image and 2D plot from the processed layer file.
+        </p>
 
-   <aside class="sidebar right-panel">
-     <section class="panel">
-       <h2>Experiment Summary</h2>
-       <div id="summaryText" class="summary-text">Waiting for data...</div>
-     </section>
+        <div class="heatmap-layout">
+          <div>
+            <canvas id="meltPoolHeatmapCanvas" width="500" height="500"></canvas>
+          </div>
 
+          <div>
+            <img id="meltPoolFrameImage" alt="Melt pool frame" />
+            <p id="meltPoolFrameStatus" class="note">
+              Load processed melt pool frame data to begin.
+            </p>
+          </div>
+        </div>
 
-     <section class="panel">
-       <h2>Statistics</h2>
-       <div id="statsGrid" class="stats-grid"></div>
-     </section>
+        <label for="meltPoolValueMode">
+          <strong>Frame Viewer Mode</strong>
+        </label>
+        <select id="meltPoolValueMode">
+          <option value="heatmap_value">Measured intensity/spreading</option>
+          <option value="heatmap_predicted_clamped">Predicted intensity/spreading</option>
+          <option value="prediction_abs_error">Prediction error</option>
+        </select>
 
+        <label for="meltPoolSlider">
+          <strong>Frame Slider</strong>
+        </label>
+        <input id="meltPoolSlider" type="range" min="0" max="0" value="0" />
 
-     <section class="panel">
-       <h2>Metadata</h2>
-       <div id="metadataList" class="metadata-list"></div>
-     </section>
+        <div id="meltPoolReadout" class="metadata-list"></div>
+      </section>
+    </section>
+  </main>
 
+  <div class="legacy-hidden" aria-hidden="true">
+    <input id="wireframeToggle" type="checkbox" />
+    <input id="autoRotateToggle" type="checkbox" />
+    <input id="transparentToggle" type="checkbox" />
 
-     <section class="panel">
- <h2>Column Mapping</h2>
- <p class="note">
-   Choose which dataset columns represent engineering quantities.
- </p>
+    <select id="overlaySelect">
+      <option value="none">None</option>
+    </select>
 
+    <input id="timelineSlider" type="range" min="0" max="0" value="0" />
+    <button id="playButton" type="button">Play</button>
+    <button id="pauseButton" type="button">Pause</button>
 
- <div id="columnMappingPanel" class="metadata-list">
-   Load a dataset to map columns.
- </div>
+    <canvas id="forceChart"></canvas>
+    <canvas id="elongationChart"></canvas>
+    <canvas id="positionChart"></canvas>
+    <canvas id="stressStrainChart"></canvas>
+    <canvas id="powerChart"></canvas>
+    <canvas id="comparisonChart"></canvas>
 
+    <div id="metadataOutput"></div>
+    <div id="statisticsOutput"></div>
+    <div id="dataInspector"></div>
+    <div id="comparisonOutput"></div>
+    <div id="experimentSummary"></div>
+  </div>
 
- <button id="applyColumnMappingBtn" class="primary-btn" type="button">
-   Apply Column Mapping
- </button>
-</section>
-
-
-     <section class="panel">
-       <h2>Data Inspector</h2>
-       <input id="tableSearch" class="search-input" placeholder="Search rows..." />
-       <div id="dataTable" class="data-table"></div>
-     </section>
-   </aside>
- </div>
-
-
- <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>
-
-

@@ -1,62 +1,101 @@
 import { ModelViewer } from './viewer.js';
-import { initCharts } from './charts.js';
-import { configureTimeline } from './timeline.js';
-import { bindUI, loadDatasetFromText } from './ui.js';
 import { state } from './state.js';
+import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js';
+import { setupMeltPoolHeatmapFromFolder } from './meltPoolHeatmap.js';
 
-function getFileId(file) {
-  return file.webkitRelativePath || file.name;
+document.addEventListener('DOMContentLoaded', () => {
+  const viewerElement = document.getElementById('viewerContainer');
+
+if (!viewerElement) {
+  console.error('Missing #viewerContainer in index.html');
+  return;
 }
 
-function findFileByManifestPath(files, manifestPath) {
-  if (!manifestPath) return null;
+const viewer = new ModelViewer(viewerElement);
 
-  const normalizedPath = manifestPath.replaceAll('\\', '/').toLowerCase();
+  setupPartFolderChooser(viewer);
+  setupFullscreenButton();
+  setupThemeButton();
 
-  return files.find(file => {
-    const relativePath = (file.webkitRelativePath || file.name)
-      .replaceAll('\\', '/')
-      .toLowerCase();
+  console.log('AM Digital Twin Explorer loaded.');
+});
 
-    return relativePath.endsWith(normalizedPath);
+function setupPartFolderChooser(viewer) {
+  const input = document.getElementById('partFolderInput');
+
+  if (!input) {
+    console.error('Missing #partFolderInput in index.html');
+    return;
+  }
+
+  input.addEventListener('change', async event => {
+    const files = Array.from(event.target.files || []);
+
+    if (!files.length) {
+      alert('No files were selected.');
+      return;
+    }
+
+    console.log(`Selected ${files.length} files.`);
+    renderFileList(files);
+
+    const modelFile = findModelFile(files);
+
+    if (!modelFile) {
+      alert('No STL, GLB, or GLTF file was found in the selected folder.');
+      return;
+    }
+
+    setViewerStatus(`Loading model: ${modelFile.name}`);
+
+    try {
+      await viewer.loadFile(modelFile);
+
+      state.modelFileName = modelFile.name;
+
+      const title = document.getElementById('viewerTitle');
+      const status = document.getElementById('viewerStatus');
+
+      if (title) title.textContent = modelFile.name;
+      if (status) status.textContent = 'Model loaded from selected folder.';
+
+      console.log('Model loaded:', modelFile.name);
+    } catch (error) {
+      console.error('Model load error:', error);
+      alert('The model file was found, but it could not be loaded. Check the console for details.');
+      return;
+    }
+
+    // Load the 3D STL overlay.
+    try {
+      await setupMeltPoolStlOverlayFromFolder(viewer, files);
+      console.log('3D melt pool STL overlay loaded.');
+    } catch (error) {
+      console.error('3D overlay load error:', error);
+
+      const overlayStatus = document.getElementById('stlOverlayStatus');
+      if (overlayStatus) {
+        overlayStatus.textContent = '3D overlay failed to load. Check the console for details.';
+      }
+    }
+
+    // Load the frame/image viewer.
+    try {
+      await setupMeltPoolHeatmapFromFolder(files);
+      console.log('Melt pool frame viewer loaded.');
+    } catch (error) {
+      console.error('Frame viewer load error:', error);
+
+      const frameStatus = document.getElementById('meltPoolFrameStatus');
+      if (frameStatus) {
+        frameStatus.textContent = 'Frame viewer failed to load. Check the console for details.';
+      }
+    }
   });
 }
 
-async function readManifest(files) {
-  const manifestFile = files.find(
-    file => file.name.toLowerCase() === 'manifest.json'
-  );
-
-  if (!manifestFile) return null;
-
-  try {
-    const manifestText = await manifestFile.text();
-    return JSON.parse(manifestText);
-  } catch (error) {
-    console.error('Manifest parse error:', error);
-
-    alert(
-      `manifest.json was found but could not be parsed.\n\n${error.message}`
-    );
-
-    return null;
-  }
-}
-
-function chooseModelFile(files, manifest) {
-  if (manifest?.primaryModel) {
-    const modelFromManifest = findFileByManifestPath(files, manifest.primaryModel);
-
-    if (modelFromManifest) {
-      return modelFromManifest;
-    }
-
-    console.warn(
-      `Manifest requested model "${manifest.primaryModel}", but it was not found.`
-    );
-  }
-
-  return files.find(file => {
+function findModelFile(files) {
+  const modelFiles = files.filter(file => {
     const name = file.name.toLowerCase();
 
     return (
@@ -64,242 +103,78 @@ function chooseModelFile(files, manifest) {
       name.endsWith('.glb') ||
       name.endsWith('.gltf')
     );
-  }) || null;
-}
-
-function getDataFiles(files) {
-  return files.filter(file => {
-    const name = file.name.toLowerCase();
-
-    if (name === 'manifest.json') return false;
-
-    return (
-      name.endsWith('.csv') ||
-      name.endsWith('.json') ||
-      name.endsWith('.txt')
-    );
   });
+
+  if (!modelFiles.length) return null;
+
+  const stlFile = modelFiles.find(file =>
+    file.name.toLowerCase().endsWith('.stl')
+  );
+
+  return stlFile || modelFiles[0];
 }
 
-function getHdf5Files(files) {
-  return files.filter(file => {
-    const name = file.name.toLowerCase();
-
-    return (
-      name.endsWith('.h5') ||
-      name.endsWith('.hdf5')
-    );
-  });
-}
-
-function getSysmlFiles(files) {
-  return files.filter(file => {
-    const name = file.name.toLowerCase();
-
-    return (
-      name.endsWith('.sysml') ||
-      name.endsWith('.xmi') ||
-      name.endsWith('.xml')
-    );
-  });
-}
-
-function choosePrimaryDataFile(dataFiles, manifest, allFiles) {
-  if (manifest?.primaryData) {
-    const dataFromManifest = findFileByManifestPath(allFiles, manifest.primaryData);
-
-    if (dataFromManifest) {
-      return dataFromManifest;
-    }
-
-    console.warn(
-      `Manifest requested data "${manifest.primaryData}", but it was not found.`
-    );
-  }
-
-  return dataFiles[0] || null;
-}
-
-function updateProjectFileList({
-  files,
-  manifest,
-  modelFile,
-  dataFiles,
-  activeDataFile,
-  hdf5Files,
-  sysmlFiles
-}) {
+function renderFileList(files) {
   const fileList = document.getElementById('fileList');
+
   if (!fileList) return;
 
-  const folderName =
-    files[0]?.webkitRelativePath?.split('/')[0] ||
-    'Selected folder';
+  const importantFiles = files.filter(file => {
+    const name = file.name.toLowerCase();
+    const path = file.webkitRelativePath?.toLowerCase() || '';
 
-  const dataOptions = dataFiles
-    .map(file => {
-      const id = getFileId(file);
-      const selected = activeDataFile && getFileId(activeDataFile) === id
-        ? 'selected'
-        : '';
+    return (
+      name.endsWith('.stl') ||
+      name.includes('meltpool_points_master') ||
+      name.includes('meltpool_connected') ||
+      path.includes('frames_l0001')
+    );
+  });
 
-      return `<option value="${escapeHtml(id)}" ${selected}>${escapeHtml(file.name)}</option>`;
-    })
-    .join('');
+  const preview = importantFiles.slice(0, 40);
 
   fileList.innerHTML = `
-    <p><strong>Folder:</strong> ${escapeHtml(folderName)}</p>
-    <p><strong>Manifest:</strong> ${manifest ? 'manifest.json loaded' : 'No manifest.json found'}</p>
-    <p><strong>Model:</strong> ${modelFile ? escapeHtml(modelFile.name) : 'No model found'}</p>
-    <p><strong>Data files:</strong> ${dataFiles.length}</p>
-    <p><strong>HDF5 files detected:</strong> ${hdf5Files.length}</p>
-    <p><strong>SysML/model files detected:</strong> ${sysmlFiles.length}</p>
-
-    ${
-      dataFiles.length
-        ? `
-          <label for="activeDataFileSelect">
-            <strong>Active dataset:</strong>
-          </label>
-          <select id="activeDataFileSelect">
-            ${dataOptions}
-          </select>
-        `
-        : '<p>No CSV/JSON/TXT data files found.</p>'
-    }
+    <strong>${files.length.toLocaleString()} files selected</strong>
+    <br />
+    <span>${importantFiles.length.toLocaleString()} relevant files found</span>
+    <ul>
+      ${preview.map(file => `
+        <li>${file.webkitRelativePath || file.name}</li>
+      `).join('')}
+    </ul>
+    ${importantFiles.length > preview.length ? `<p>Showing first ${preview.length} relevant files.</p>` : ''}
   `;
 }
 
-function setupActiveDatasetSelector(viewer, manifest) {
-  const select = document.getElementById('activeDataFileSelect');
+function setViewerStatus(message) {
+  const status = document.getElementById('viewerStatus');
 
-  if (!select) return;
-
-  select.addEventListener('change', async () => {
-    const selectedId = select.value;
-
-    const selectedFile = state.dataFiles.find(file =>
-      getFileId(file) === selectedId
-    );
-
-    if (!selectedFile) return;
-
-    await loadDataFile(selectedFile, viewer, manifest);
-  });
-}
-
-async function loadDataFile(file, viewer, manifest) {
-  try {
-    const text = await file.text();
-
-    state.activeDataFileId = getFileId(file);
-    state.dataFileName = file.name;
-
-    loadDatasetFromText(text, file.name, viewer, manifest);
-
-    document.getElementById('playbackStatus').textContent =
-      `Loaded data from ${file.name}.`;
-  } catch (error) {
-    console.error('Data load error:', error);
-
-    alert(
-      `The data file "${file.name}" was found, but it could not be analyzed.\n\n${error.message}`
-    );
+  if (status) {
+    status.textContent = message;
   }
 }
 
-function setupPartFolderChooser(viewer) {
-  const folderInput = document.getElementById('partFolderInput');
+function setupFullscreenButton() {
+  const button = document.getElementById('fullscreenBtn');
+  const viewerContainer = document.getElementById('viewerContainer');
 
-  if (!folderInput) return;
+  if (!button || !viewerContainer) return;
 
-  folderInput.addEventListener('change', async () => {
-    const files = Array.from(folderInput.files || []);
-
-    if (files.length === 0) return;
-
-    const manifest = await readManifest(files);
-    const modelFile = chooseModelFile(files, manifest);
-    const dataFiles = getDataFiles(files);
-    const hdf5Files = getHdf5Files(files);
-    const sysmlFiles = getSysmlFiles(files);
-    const activeDataFile = choosePrimaryDataFile(dataFiles, manifest, files);
-
-    state.manifest = manifest;
-    state.dataFiles = dataFiles;
-
-    console.log('Selected model:', modelFile?.webkitRelativePath || modelFile?.name);
-    console.log('Data files found:', dataFiles.map(file => file.webkitRelativePath || file.name));
-    console.log('HDF5 files found:', hdf5Files.map(file => file.webkitRelativePath || file.name));
-    console.log('SysML files found:', sysmlFiles.map(file => file.webkitRelativePath || file.name));
-
-    updateProjectFileList({
-      files,
-      manifest,
-      modelFile,
-      dataFiles,
-      activeDataFile,
-      hdf5Files,
-      sysmlFiles
-    });
-
-    setupActiveDatasetSelector(viewer, manifest);
-
-    if (!modelFile) {
-      alert('No STL, GLB, or GLTF model was found in this folder.');
-      return;
+  button.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      viewerContainer.requestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
     }
-
-    try {
-      await viewer.loadFile(modelFile);
-
-      state.modelFileName = modelFile.name;
-
-      document.getElementById('viewerTitle').textContent = modelFile.name;
-      document.getElementById('viewerStatus').textContent = 'Model loaded from selected folder.';
-    } catch (error) {
-      console.error('Model load error:', error);
-      alert('The model file was found but could not be loaded.');
-      return;
-    }
-
-    if (!activeDataFile) {
-      document.getElementById('summaryText').textContent =
-        'Model loaded. No CSV/JSON/TXT data file was found.';
-      return;
-    }
-
-    await loadDataFile(activeDataFile, viewer, manifest);
   });
 }
 
-async function startApp() {
-  const viewer = new ModelViewer(document.getElementById('viewerContainer'));
+function setupThemeButton() {
+  const button = document.getElementById('themeToggle');
 
-  initCharts();
-  bindUI(viewer);
-  configureTimeline(viewer);
-  setupPartFolderChooser(viewer);
+  if (!button) return;
 
-  try {
-    await viewer.loadDefaultModel();
-    document.getElementById('viewerStatus').textContent = 'Default specimen loaded.';
-  } catch (error) {
-    document.getElementById('viewerStatus').textContent = 'Upload an STL or GLB to begin.';
-    console.error(error);
-  }
-
-  // Default data loading is intentionally disabled.
-  // The app now expects the user to choose a structured part folder.
+  button.addEventListener('click', () => {
+    document.body.classList.toggle('light-theme');
+  });
 }
-
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
-
-startApp();

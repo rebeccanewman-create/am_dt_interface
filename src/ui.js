@@ -1,3 +1,4 @@
+import { renderComparisonSummary } from './comparison.js';
 import { state } from './state.js';
 import { parseCSVText, parseJSONText } from './parser.js';
 import { computeStatistics, buildSummary } from './statistics.js';
@@ -127,24 +128,44 @@ export async function loadDefaultData(viewer) {
 }
 
 
-export function loadDatasetFromText(text, fileName, viewer, manifest = null) {
- state.dataset = fileName.toLowerCase().endsWith('.json')
-   ? parseJSONText(text)
-   : parseCSVText(text);
+export function parseDatasetFromText(text, fileName, manifest = null) {
+  const dataset = fileName.toLowerCase().endsWith('.json')
+    ? parseJSONText(text)
+    : parseCSVText(text);
 
+  dataset.id = fileName;
+  dataset.fileName = fileName;
+  dataset.manifest = manifest;
+  dataset.columnRoles = manifest?.columnRoles || {};
+  dataset.units = {
+    ...(dataset.units || {}),
+    ...(manifest?.units || {})
+  };
 
- state.dataset.manifest = manifest;
- state.dataset.columnRoles = manifest?.columnRoles || {};
- state.dataset.units = manifest?.units || {};
-
-
- state.dataFileName = fileName;
-
-
- renderColumnMappingPanel();
- refreshAnalysis(viewer);
+  return dataset;
 }
 
+export function loadDatasetFromText(text, fileName, viewer, manifest = null) {
+  state.dataset = parseDatasetFromText(text, fileName, manifest);
+
+  state.dataFileName = fileName;
+  state.activeDatasetId = state.dataset.id;
+
+  const stats = computeStatistics(state.dataset);
+
+  updateCharts(state.dataset);
+  renderStats(stats);
+  renderMetadata(state.dataset.metadata);
+  renderDataTable('');
+  renderFileList();
+
+  document.getElementById('summaryText').textContent =
+    buildSummary(state.dataset, stats);
+
+  resetTimeline(viewer);
+  applyOverlay(viewer);
+  renderComparisonSummary();
+}
 
 function refreshAnalysis(viewer = activeViewer) {
  if (!state.dataset) return;
