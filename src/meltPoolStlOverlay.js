@@ -18,7 +18,7 @@ const overlayState = {
   startLayer: 1,
   endLayer: 1,
 
-  pointSize: 0.1,
+  pointSize: 1,
   colorBy: 'heatmapValue',
 
   modelVisible: true,
@@ -28,7 +28,45 @@ const overlayState = {
   flipZ: false
 };
 
+const alignmentState = {
+  rotationAxis: 'none',
+  rotationCcwDeg: 0,
+  flipX: false,
+  flipY: false,
+  flipZ: false
+};
+
+async function loadAlignmentFromManifest(files) {
+  const manifestFile = files.find(file => {
+    const path = (file.webkitRelativePath || file.name).toLowerCase();
+    return path.endsWith('manifest.json');
+  });
+
+  if (!manifestFile) {
+    console.warn('No manifest.json found. Using default coordinate alignment.');
+    return;
+  }
+
+  try {
+    const manifest = JSON.parse(await manifestFile.text());
+    const alignment = manifest.coordinate_alignment || {};
+
+    console.log('Manifest coordinate_alignment:', alignment);
+
+    alignmentState.rotationAxis = String(alignment.rotation_axis ?? 'none').toLowerCase();
+    alignmentState.rotationCcwDeg = Number(alignment.rotation_ccw_deg ?? 0);
+    alignmentState.flipX = Boolean(alignment.flip_x);
+    alignmentState.flipY = Boolean(alignment.flip_y);
+    alignmentState.flipZ = Boolean(alignment.flip_z);
+
+    console.log('Loaded coordinate alignment from manifest:', alignmentState);
+  } catch (error) {
+    console.warn('Could not read coordinate alignment from manifest:', error);
+  }
+}
+
 export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
+  await loadAlignmentFromManifest(files);
   modelRoot = findModelRoot(viewer);
 
   if (!modelRoot) {
@@ -138,6 +176,12 @@ function configureControls(viewer) {
   overlayState.startLayer = minLayer;
   overlayState.endLayer = minLayer;
   overlayState.currentPart = parts[0];
+
+  const alignmentState = {
+  rotationCcwDeg: 0,
+  flipX: false,
+  flipY: false
+};
 
   if (partSelect) {
     partSelect.innerHTML = parts
@@ -355,9 +399,9 @@ function renderStlMeltPoolOverlay(viewer) {
   );
 
   const material = new THREE.PointsMaterial({
-    size: overlayState.pointSize,
+    size: Number(overlayState.pointSize),
     vertexColors: true,
-    sizeAttenuation: true,
+    sizeAttenuation: false,
     transparent: true,
     opacity: 0.95,
 
@@ -403,26 +447,98 @@ function downsampleRows(rows, maxPoints) {
 }
 
 function mapLocalPartPointToStl(row) {
+  if (!modelBox) return new THREE.Vector3(0, 0, 0);
+
   const size = new THREE.Vector3();
   modelBox.getSize(size);
 
-  let xNorm = row.xLocal / PART_LENGTH_X_MM;
-  let yNorm = row.yLocal / PART_WIDTH_Y_MM;
-  let zNorm = row.zMm / PART_HEIGHT_Z_MM;
+  // Convert AM data coordinates into normalized 0–1 values.
+  const dataX = clamp01(row.xLocal / PART_LENGTH_X_MM);
+  const dataY = clamp01(row.yLocal / PART_WIDTH_Y_MM);
+  const dataZ = clamp01(row.zMm / PART_HEIGHT_Z_MM);
 
-  xNorm = clamp01(xNorm);
-  yNorm = clamp01(yNorm);
-  zNorm = clamp01(zNorm);
+  // Default mapping:
+  // AM x_local goes to STL X
+  // AM z_mm goes to STL vertical Y
+  // AM y_local goes to STL depth Z
+  let point = {
+    x: dataX,
+    y: dataZ,
+    z: dataY
+  };
 
-  if (overlayState.flipX) xNorm = 1 - xNorm;
-  if (overlayState.flipY) yNorm = 1 - yNorm;
-  if (overlayState.flipZ) zNorm = 1 - zNorm;
+  point = apply3DCoordinateAlignment(point);
 
   return new THREE.Vector3(
-    modelBox.min.x + xNorm * size.x,
-    modelBox.min.y + zNorm * size.y,
-    modelBox.min.z + yNorm * size.z
+    modelBox.min.x + point.x * size.x,
+    modelBox.min.y + point.y * size.y,
+    modelBox.min.z + point.z * size.z
   );
+}
+
+function apply3DCoordinateAlignment(point) {
+  let x = clamp01(point.x);
+  let y = clamp01(point.y);
+  let z = clamp01(point.z);
+
+  if (alignmentState.flipX) x = 1 - x;
+  if (alignmentState.flipY) y = 1 - y;
+  if (alignmentState.flipZ) z = 1 - z;
+
+  const rotation = ((alignmentState.rotationCcwDeg % 360) + 360) % 360;
+  const axis = alignmentState.rotationAxis;
+
+  if (axis === 'x') {
+    const rotated = rotatePair(y, z, rotation);
+    y = rotated.a;
+    z = rotated.b;
+  }
+
+  if (axis === 'y') {
+    const rotated = rotatePair(x, z, rotation);
+    x = rotated.a;
+    z = rotated.b;
+  }
+
+  if (axis === 'z') {
+    const rotated = rotatePair(x, y, rotation);
+    x = rotated.a;
+    y = rotated.b;
+  }
+
+  return {
+    x: clamp01(x),
+    y: clamp01(y),
+    z: clamp01(z)
+  };
+}
+
+function rotatePair(a, b, rotation) {
+  a = clamp01(a);
+  b = clamp01(b);
+
+  if (rotation === 90) {
+    return {
+      a: 1 - b,
+      b: a
+    };
+  }
+
+  if (rotation === 180) {
+    return {
+      a: 1 - a,
+      b: 1 - b
+    };
+  }
+
+  if (rotation === 270) {
+    return {
+      a: b,
+      b: 1 - a
+    };
+  }
+
+  return { a, b };
 }
 
 function removeExistingOverlay(scene) {
