@@ -1,3 +1,4 @@
+import { renderComparisonSummary } from './comparison.js';
 import { state } from './state.js';
 import { parseCSVText, parseJSONText } from './parser.js';
 import { computeStatistics, buildSummary } from './statistics.js';
@@ -127,24 +128,44 @@ export async function loadDefaultData(viewer) {
 }
 
 
-export function loadDatasetFromText(text, fileName, viewer, manifest = null) {
- state.dataset = fileName.toLowerCase().endsWith('.json')
-   ? parseJSONText(text)
-   : parseCSVText(text);
+export function parseDatasetFromText(text, fileName, manifest = null) {
+  const dataset = fileName.toLowerCase().endsWith('.json')
+    ? parseJSONText(text)
+    : parseCSVText(text);
 
+  dataset.id = fileName;
+  dataset.fileName = fileName;
+  dataset.manifest = manifest;
+  dataset.columnRoles = manifest?.columnRoles || {};
+  dataset.units = {
+    ...(dataset.units || {}),
+    ...(manifest?.units || {})
+  };
 
- state.dataset.manifest = manifest;
- state.dataset.columnRoles = manifest?.columnRoles || {};
- state.dataset.units = manifest?.units || {};
-
-
- state.dataFileName = fileName;
-
-
- renderColumnMappingPanel();
- refreshAnalysis(viewer);
+  return dataset;
 }
 
+export function loadDatasetFromText(text, fileName, viewer, manifest = null) {
+  state.dataset = parseDatasetFromText(text, fileName, manifest);
+
+  state.dataFileName = fileName;
+  state.activeDatasetId = state.dataset.id;
+
+  const stats = computeStatistics(state.dataset);
+
+  updateCharts(state.dataset);
+  renderStats(stats);
+  renderMetadata(state.dataset.metadata);
+  renderDataTable('');
+  renderFileList();
+
+  document.getElementById('summaryText').textContent =
+    buildSummary(state.dataset, stats);
+
+  resetTimeline(viewer);
+  applyOverlay(viewer);
+  renderComparisonSummary();
+}
 
 function refreshAnalysis(viewer = activeViewer) {
  if (!state.dataset) return;
@@ -364,10 +385,20 @@ function renderDataTable(search = '') {
 
 
 function renderFileList() {
- document.getElementById('fileList').innerHTML = `
-   <p><strong>Model:</strong> ${escapeHtml(state.modelFileName ?? 'None')}</p>
-   <p><strong>Data:</strong> ${escapeHtml(state.dataFileName ?? 'None')}</p>
- `;
+  const fileList = document.getElementById('fileList');
+
+  if (!fileList) return;
+
+  // If a part folder was loaded, main.js owns this panel because it includes
+  // the folder summary and active dataset dropdown. Do not overwrite it here.
+  if (state.dataFiles && state.dataFiles.length > 0) {
+    return;
+  }
+
+  fileList.innerHTML = `
+    <p><strong>Model:</strong> ${state.modelFileName ?? 'None'}</p>
+    <p><strong>Data:</strong> ${state.dataFileName ?? 'None'}</p>
+  `;
 }
 
 

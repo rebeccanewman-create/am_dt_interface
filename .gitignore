@@ -1,4 +1,23 @@
-.DS_Store
-.vscode/
-node_modules/
-*.log
+.venv/
+venv/
+raw/
+data/raw
+processed/
+build/
+geometry/
+models/
+
+*.zip
+*.avi
+*.AVI
+*.tif
+*.tiff
+*.TIF
+*.TIFF
+*.h5
+*.hdf5
+*.pkl
+
+# Python cache
+__pycache__/
+*.py[cod]

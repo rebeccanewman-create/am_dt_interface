@@ -1,251 +1,235 @@
 import { ModelViewer } from './viewer.js';
-import { initCharts } from './charts.js';
-import { configureTimeline } from './timeline.js';
-import { bindUI, loadDefaultData, loadDatasetFromText } from './ui.js';
+import { state } from './state.js';
+import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js';
+import { setupPartComparisonFromFolder } from './partComparison.js';
+import { setupDTQueryFromFolder } from './dtQuery.js';
+import { setupXCTOverlayFromFolder } from './xctOverlay.js';
 
+document.addEventListener('DOMContentLoaded', () => {
+  const viewerElement = document.getElementById('viewerContainer');
 
-function findFileByManifestPath(files, manifestPath) {
- if (!manifestPath) return null;
+  if (!viewerElement) {
+    console.error('Missing #viewerContainer in index.html');
+    return;
+  }
 
+  const viewer = new ModelViewer(viewerElement);
 
- const normalizedPath = manifestPath.replaceAll('\\', '/').toLowerCase();
+  setupPartFolderChooser(viewer);
+  setupFullscreenButton();
+  setupThemeButton();
 
-
- return files.find(file => {
-   const relativePath = (file.webkitRelativePath || file.name)
-     .replaceAll('\\', '/')
-     .toLowerCase();
-
-
-   return relativePath.endsWith(normalizedPath);
- });
-}
-
-
-async function readManifest(files) {
- const manifestFile = files.find(
-   file => file.name.toLowerCase() === 'manifest.json'
- );
-
-
- if (!manifestFile) return null;
-
-
- try {
-   const manifestText = await manifestFile.text();
-   return JSON.parse(manifestText);
- } catch (error) {
-   console.error('Manifest parse error:', error);
-
-
-   alert(
-     `manifest.json was found but could not be parsed.\n\n${error.message}`
-   );
-
-
-   return null;
- }
-}
-
-
-function chooseModelFile(files, manifest) {
- if (manifest?.primaryModel) {
-   const modelFromManifest = findFileByManifestPath(files, manifest.primaryModel);
-
-
-   if (modelFromManifest) {
-     return modelFromManifest;
-   }
-
-
-   console.warn(
-     `Manifest requested model "${manifest.primaryModel}", but it was not found.`
-   );
- }
-
-
- return files.find(file => {
-   const name = file.name.toLowerCase();
-
-
-   return (
-     name.endsWith('.stl') ||
-     name.endsWith('.glb') ||
-     name.endsWith('.gltf')
-   );
- }) || null;
-}
-
-
-function chooseDataFile(files, manifest) {
- if (manifest?.primaryData) {
-   const dataFromManifest = findFileByManifestPath(files, manifest.primaryData);
-
-
-   if (dataFromManifest) {
-     return dataFromManifest;
-   }
-
-
-   console.warn(
-     `Manifest requested data "${manifest.primaryData}", but it was not found.`
-   );
- }
-
-
- const csvFile = files.find(file =>
-   file.name.toLowerCase().endsWith('.csv')
- );
-
-
- if (csvFile) return csvFile;
-
-
- const jsonFile = files.find(file => {
-   const name = file.name.toLowerCase();
-
-
-   return (
-     name.endsWith('.json') &&
-     name !== 'manifest.json'
-   );
- });
-
-
- if (jsonFile) return jsonFile;
-
-
- return files.find(file =>
-   file.name.toLowerCase().endsWith('.txt')
- ) || null;
-}
-
-
-function updateProjectFileList({ files, manifest, modelFile, dataFile }) {
- const fileList = document.getElementById('fileList');
- if (!fileList) return;
-
-
- const folderName =
-   files[0]?.webkitRelativePath?.split('/')[0] ||
-   'Selected folder';
-
-
- fileList.innerHTML = `
-   <p><strong>Folder:</strong> ${folderName}</p>
-   <p><strong>Manifest:</strong> ${manifest ? 'manifest.json loaded' : 'No manifest.json found'}</p>
-   <p><strong>Model:</strong> ${modelFile ? modelFile.name : 'No model found'}</p>
-   <p><strong>Data:</strong> ${dataFile ? dataFile.name : 'No data found'}</p>
- `;
-}
-
+  console.log('AM Digital Twin Explorer loaded.');
+});
 
 function setupPartFolderChooser(viewer) {
- const folderInput = document.getElementById('partFolderInput');
+  const input = document.getElementById('partFolderInput');
 
+  if (!input) {
+    console.error('Missing #partFolderInput in index.html');
+    return;
+  }
 
- if (!folderInput) return;
+  input.addEventListener('change', async event => {
+    const files = Array.from(event.target.files || []);
 
+    if (!files.length) {
+      alert('No files were selected.');
+      return;
+    }
 
- folderInput.addEventListener('change', async () => {
-   const files = Array.from(folderInput.files || []);
+    console.log(`Selected ${files.length} files.`);
+    renderFileList(files);
+    resetPageMessages();
 
+    const modelFile = findModelFile(files);
 
-   if (files.length === 0) return;
+    if (!modelFile) {
+      alert('No STL, GLB, or GLTF file was found in the selected folder.');
+      return;
+    }
 
+    setViewerStatus(`Loading model: ${modelFile.name}`);
 
-   const manifest = await readManifest(files);
-   const modelFile = chooseModelFile(files, manifest);
-   const dataFile = chooseDataFile(files, manifest);
+    try {
+      await viewer.loadFile(modelFile);
 
+      state.modelFileName = modelFile.name;
 
-   console.log('Selected model:', modelFile?.webkitRelativePath || modelFile?.name);
-   console.log('Selected data:', dataFile?.webkitRelativePath || dataFile?.name);
+      const title = document.getElementById('viewerTitle');
+      const status = document.getElementById('viewerStatus');
 
+      if (title) title.textContent = modelFile.name;
+      if (status) status.textContent = 'Model loaded from selected folder.';
 
-   updateProjectFileList({
-     files,
-     manifest,
-     modelFile,
-     dataFile
-   });
+      console.log('Model loaded:', modelFile.name);
+    } catch (error) {
+      console.error('Model load error:', error);
+      alert('The model file was found, but it could not be loaded. Check the console for details.');
+      return;
+    }
 
+    try {
+      await setupMeltPoolStlOverlayFromFolder(viewer, files);
+      console.log('3D melt pool STL overlay loaded.');
+    } catch (error) {
+      console.error('3D overlay load error:', error);
 
-   if (!modelFile) {
-     alert('No STL, GLB, or GLTF model was found in this folder.');
-     return;
-   }
+      const overlayStatus = document.getElementById('stlOverlayStatus');
+      if (overlayStatus) {
+        overlayStatus.textContent = '3D overlay failed to load. Check the console for details.';
+      }
+    }
 
+    try {
+      await setupPartComparisonFromFolder(files);
+      console.log('Part comparison loaded.');
+    } catch (error) {
+      console.error('Part comparison load error:', error);
 
-   try {
-     await viewer.loadFile(modelFile);
+      const summary = document.getElementById('partComparisonSummary');
+      if (summary) {
+        summary.textContent = 'Part comparison failed to load. Check the console for details.';
+      }
+    }
 
+    try {
+      await setupDTQueryFromFolder(files);
+      console.log('DT query layer loaded.');
+    } catch (error) {
+      console.error('DT query layer load error:', error);
 
-     document.getElementById('viewerTitle').textContent = modelFile.name;
-     document.getElementById('viewerStatus').textContent = 'Model loaded from selected folder.';
-   } catch (error) {
-     console.error('Model load error:', error);
-     alert('The model file was found but could not be loaded.');
-     return;
-   }
+      const output = document.getElementById('dtAnswerOutput');
+      if (output) {
+        output.textContent = 'DT query layer failed to load. Check the console for details.';
+      }
+    }
 
+    try {
+      await setupXCTOverlayFromFolder(viewer, files);
+      console.log('XCT overlay loaded.');
+    } catch (error) {
+      console.error('XCT overlay load error:', error);
 
-   if (!dataFile) {
-     alert('Model loaded, but no CSV/JSON/TXT data file was found.');
-     return;
-   }
+      const xctStatus = document.getElementById('xctStatus');
+      if (xctStatus) {
+        xctStatus.textContent = 'XCT overlay failed to load. Check the console for details.';
+      }
+    }
 
-
-   try {
-     const text = await dataFile.text();
-
-
-     loadDatasetFromText(text, dataFile.name, viewer, manifest);
-
-
-     document.getElementById('playbackStatus').textContent =
-       `Loaded data from ${dataFile.name}.`;
-   } catch (error) {
-     console.error('Data load error:', error);
-
-
-     alert(
-       `The data file "${dataFile.name}" was found, but it could not be analyzed.\n\n${error.message}`
-     );
-   }
- });
+  });
 }
 
+function findModelFile(files) {
+  const modelFiles = files.filter(file => {
+    const name = file.name.toLowerCase();
+    const path = (file.webkitRelativePath || file.name).toLowerCase();
 
-async function startApp() {
- const viewer = new ModelViewer(document.getElementById('viewerContainer'));
+    return (
+      (
+        name.endsWith('.stl') ||
+        name.endsWith('.glb') ||
+        name.endsWith('.gltf')
+      ) &&
+      !path.includes('xct_surfaces') &&
+      !name.includes('surface_cleaned')
+    );
+  });
 
+  if (!modelFiles.length) return null;
 
- initCharts();
- bindUI(viewer);
- configureTimeline(viewer);
- setupPartFolderChooser(viewer);
+  const stlFile = modelFiles.find(file =>
+    file.name.toLowerCase().endsWith('.stl')
+  );
 
-
- try {
-   await viewer.loadDefaultModel();
-   document.getElementById('viewerStatus').textContent = 'Default specimen loaded.';
- } catch (error) {
-   document.getElementById('viewerStatus').textContent = 'Upload an STL or GLB to begin.';
-   console.error(error);
- }
-
-
- //try {
-   //await loadDefaultData(viewer);
- //} catch (error) {
-   //document.getElementById('summaryText').textContent = 'Upload a CSV to begin data analysis.';
-   //console.error(error);
- //}
+  return stlFile || modelFiles[0];
 }
 
+function renderFileList(files) {
+  const fileList = document.getElementById('fileList');
 
-startApp();
+  if (!fileList) return;
 
+  const importantFiles = files.filter(file => {
+    const name = file.name.toLowerCase();
+    const path = (file.webkitRelativePath || '').toLowerCase();
 
+    return (
+      name.endsWith('.stl') ||
+      name.includes('manifest') ||
+      name.includes('validation_report') ||
+      name.includes('dt_query_index') ||
+      name.includes('meltpool_points_master') ||
+      name.includes('part_summary') ||
+      name.includes('layer_summary') ||
+      name.includes('top_signal_layers') ||
+      name.includes('meltpool_connected') ||
+      path.includes('frames_l0001')
+    );
+  });
 
+  const preview = importantFiles.slice(0, 40);
+
+  fileList.innerHTML = `
+    <strong>${files.length.toLocaleString()} files selected</strong>
+    <br />
+    <span>${importantFiles.length.toLocaleString()} relevant files found</span>
+    <ul>
+      ${preview.map(file => `
+        <li>${file.webkitRelativePath || file.name}</li>
+      `).join('')}
+    </ul>
+    ${importantFiles.length > preview.length ? `<p>Showing first ${preview.length} relevant files.</p>` : ''}
+  `;
+}
+
+function resetPageMessages() {
+  const comparisonSummary = document.getElementById('partComparisonSummary');
+  const overlayStatus = document.getElementById('stlOverlayStatus');
+  const dtOutput = document.getElementById('dtAnswerOutput');
+
+  if (comparisonSummary) {
+    comparisonSummary.textContent = 'Loading part comparison...';
+  }
+
+  if (overlayStatus) {
+    overlayStatus.textContent = 'Loading 3D melt pool overlay...';
+  }
+
+  if (dtOutput) {
+    dtOutput.textContent = 'Loading DT query layer...';
+  }
+}
+
+function setViewerStatus(message) {
+  const status = document.getElementById('viewerStatus');
+
+  if (status) {
+    status.textContent = message;
+  }
+}
+
+function setupFullscreenButton() {
+  const button = document.getElementById('fullscreenBtn');
+  const viewerContainer = document.getElementById('viewerContainer');
+
+  if (!button || !viewerContainer) return;
+
+  button.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      viewerContainer.requestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
+    }
+  });
+}
+
+function setupThemeButton() {
+  const button = document.getElementById('themeToggle');
+
+  if (!button) return;
+
+  button.addEventListener('click', () => {
+    document.body.classList.toggle('light-theme');
+  });
+}

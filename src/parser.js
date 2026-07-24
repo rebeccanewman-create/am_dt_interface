@@ -1,329 +1,277 @@
 import { toNumber } from './utils.js';
 
-
 export function parseCSVText(text) {
- const rawLines = text
-   .split(/\r?\n/)
-   .filter(line => line.trim().length > 0);
-
-
- const parsedLines = rawLines.map(line => parseCSVLine(line));
-
-
- const headerIndex = findHeaderIndex(parsedLines);
-
-
- if (headerIndex === -1) {
-   throw new Error(
-     'Could not find a numeric data table. Expected a row with column headers followed by numeric data.'
-   );
- }
-
-
- const metadata = extractMetadata(rawLines.slice(0, headerIndex));
-
-
- const columns = makeUniqueColumns(
-   parsedLines[headerIndex].map(c => c.trim()).filter(Boolean)
- );
-
-
- const rows = rawLines
-   .slice(headerIndex + 1)
-   .map(line => {
-     const cells = parseCSVLine(line);
-     const row = {};
-
-
-     columns.forEach((column, i) => {
-       const raw = cells[i] ?? '';
-       const num = toNumber(raw);
-       row[column] = num ?? raw.replace(/^"|"$/g, '');
-     });
-
-
-     return row;
-   })
-   .filter(row => {
-     const values = Object.values(row);
-     return values.some(v => v !== '' && v !== null && v !== undefined);
-   });
-
-
- if (rows.length === 0) {
-   throw new Error('A header row was found, but no data rows were found below it.');
- }
-
-
- const derived = addDerivedValues(rows, metadata, columns);
-
-
- return {
-   metadata,
-   columns: [...columns, ...derived.columns],
-   rows,
-   derived
- };
+  return parseDelimitedText(text);
 }
-
 
 export function parseJSONText(text) {
- const json = JSON.parse(text);
+  const json = JSON.parse(text);
 
+  if (Array.isArray(json)) {
+    return {
+      metadata: {},
+      columns: Object.keys(json[0] ?? {}),
+      rows: json,
+      derived: {},
+      units: {}
+    };
+  }
 
- if (Array.isArray(json)) {
-   return {
-     metadata: {},
-     rows: json,
-     columns: Object.keys(json[0] ?? {}),
-     derived: {}
-   };
- }
+  const rows = json.rows ?? json.data ?? [];
 
-
- const rows = json.rows ?? json.data ?? [];
-
-
- return {
-   metadata: json.metadata ?? {},
-   rows,
-   columns: Object.keys(rows[0] ?? {}),
-   derived: {}
- };
+  return {
+    metadata: json.metadata ?? {},
+    columns: Object.keys(rows[0] ?? {}),
+    rows,
+    derived: {},
+    units: json.units ?? {}
+  };
 }
 
+function parseDelimitedText(text) {
+  const rawLines = text
+    .split(/\r?\n/)
+    .filter(line => line.trim().length > 0);
 
-function findHeaderIndex(parsedLines) {
- // First, preserve support for your original file format.
- const pointHeaderIndex = parsedLines.findIndex(line =>
-   line.some(cell => cell.trim().toLowerCase() === 'point')
- );
+  if (!rawLines.length) {
+    throw new Error('The file is empty.');
+  }
 
+  const delimiter = detectDelimiter(rawLines);
+  const parsedLines = rawLines.map(line => parseLine(line, delimiter));
 
- if (pointHeaderIndex !== -1) {
-   return pointHeaderIndex;
- }
+  console.log('TXT/CSV delimiter:', delimiter);
+  console.log('First parsed lines:', parsedLines.slice(0, 5));
 
+  const specialHeader = detectChannelCoordinateHeader(parsedLines);
 
- // Otherwise, find the row that looks most like a table header.
- let bestIndex = -1;
- let bestScore = 0;
+  if (specialHeader) {
+    return parseChannelCoordinateTable(rawLines, parsedLines, delimiter, specialHeader);
+  }
 
-
- for (let i = 0; i < parsedLines.length - 1; i++) {
-   const possibleHeader = parsedLines[i].map(c => c.trim()).filter(Boolean);
-   const nextRows = parsedLines.slice(i + 1, i + 6);
-
-
-   if (possibleHeader.length < 2) continue;
-
-
-   const headerHasText = possibleHeader.some(cell => toNumber(cell) === null);
-   if (!headerHasText) continue;
-
-
-   let numericCellsBelow = 0;
-   let totalCellsBelow = 0;
-
-
-   for (const row of nextRows) {
-     const cells = row.slice(0, possibleHeader.length);
-
-
-     for (const cell of cells) {
-       if (cell.trim() === '') continue;
-
-
-       totalCellsBelow++;
-
-
-       if (toNumber(cell) !== null) {
-         numericCellsBelow++;
-       }
-     }
-   }
-
-
-   if (totalCellsBelow === 0) continue;
-
-
-   const numericRatio = numericCellsBelow / totalCellsBelow;
-   const score = possibleHeader.length * numericRatio;
-
-
-   if (numericRatio >= 0.4 && score > bestScore) {
-     bestScore = score;
-     bestIndex = i;
-   }
- }
-
-
- return bestIndex;
+  return parseGeneralNumericTable(rawLines, parsedLines, delimiter);
 }
 
+function detectDelimiter(lines) {
+  const sample = lines.slice(0, 10).join('\n');
 
-function extractMetadata(metadataLines) {
- const metadata = {};
+  if (sample.includes('\t')) return 'tab';
+  if (sample.includes(',')) return 'comma';
+  if (sample.includes(';')) return 'semicolon';
 
-
- for (const line of metadataLines) {
-   const cells = parseCSVLine(line);
-   const first = cells.join(' ').replace(/^"|"$/g, '').trim();
-
-
-   if (!first) continue;
-
-
-   const colonIndex = first.indexOf(' : ');
-
-
-   if (colonIndex > -1) {
-     metadata[first.slice(0, colonIndex).trim()] = first
-       .slice(colonIndex + 3)
-       .trim();
-   } else if (first.includes(':')) {
-     const [key, ...rest] = first.split(':');
-
-
-     metadata[key.trim()] = rest.join(':').trim();
-   } else {
-     metadata[`Note ${Object.keys(metadata).length + 1}`] = first;
-   }
- }
-
-
- return metadata;
+  return 'whitespace';
 }
 
+function parseLine(line, delimiter) {
+  if (delimiter === 'tab') {
+    return line.split('\t').map(cell => cleanCell(cell));
+  }
+
+  if (delimiter === 'comma') {
+    return parseSeparatedLine(line, ',');
+  }
+
+  if (delimiter === 'semicolon') {
+    return parseSeparatedLine(line, ';');
+  }
+
+  return line.trim().split(/\s+/).map(cell => cleanCell(cell));
+}
+
+function parseSeparatedLine(line, separator) {
+  const cells = [];
+  let current = '';
+  let quoted = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+
+    if (char === '"') {
+      quoted = !quoted;
+    } else if (char === separator && !quoted) {
+      cells.push(cleanCell(current));
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+
+  cells.push(cleanCell(current));
+
+  return cells;
+}
+
+function cleanCell(value) {
+  return String(value)
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .replace(/^"|"$/g, '');
+}
+
+function detectChannelCoordinateHeader(parsedLines) {
+  for (let i = 0; i < parsedLines.length - 3; i++) {
+    const row0 = parsedLines[i];
+    const row1 = parsedLines[i + 1];
+    const row2 = parsedLines[i + 2];
+    const row3 = parsedLines[i + 3];
+
+    const hasChannels = row0.some(cell => /^CH\d+$/i.test(cell));
+    const hasCoordinates =
+      row1.includes('X') &&
+      row1.includes('Y') &&
+      (row1.includes('Z') || row1.includes('LTZ'));
+
+    const hasUnits = row2.some(cell => cell.toLowerCase() === 'mm');
+    const hasNumericData = row3.filter(cell => toNumber(cell) !== null).length >= 3;
+
+    if (hasChannels && hasCoordinates && hasUnits && hasNumericData) {
+      return {
+        channelIndex: i,
+        headerIndex: i + 1,
+        unitIndex: i + 2,
+        dataStartIndex: i + 3
+      };
+    }
+  }
+
+  return null;
+}
+
+function parseChannelCoordinateTable(rawLines, parsedLines, delimiter, headerInfo) {
+  const channelCells = parsedLines[headerInfo.channelIndex];
+  const headerCells = parsedLines[headerInfo.headerIndex];
+  const unitCells = parsedLines[headerInfo.unitIndex];
+
+  const columns = makeUniqueColumns(headerCells.filter(Boolean));
+
+  const metadata = {
+    'Detected Data Type': 'Spatial measurement table',
+    'Coordinate Columns': columns.join(', ')
+  };
+
+  const units = {};
+
+  columns.forEach((column, index) => {
+    if (unitCells[index]) {
+      units[column] = unitCells[index];
+    }
+
+    if (channelCells[index]) {
+      metadata[`Channel for ${column}`] = channelCells[index];
+    }
+  });
+
+  const rows = rawLines
+    .slice(headerInfo.dataStartIndex)
+    .map(line => {
+      const cells = parseLine(line, delimiter);
+      const row = {};
+
+      columns.forEach((column, index) => {
+        const raw = cells[index] ?? '';
+        const num = toNumber(raw);
+
+        row[column] = num ?? raw;
+      });
+
+      return row;
+    })
+    .filter(row =>
+      Object.values(row).some(value => value !== '' && value !== null && value !== undefined)
+    );
+
+  if (!rows.length) {
+    throw new Error('The spatial TXT header was found, but no numeric rows were found.');
+  }
+
+  const derived = {
+    columns: []
+  };
+
+  return {
+    metadata,
+    columns,
+    rows,
+    derived,
+    units,
+    spatial: {
+      type: 'pointCloud',
+      xColumn: 'X',
+      yColumn: 'Y',
+      zColumn: columns.includes('LTZ') ? 'LTZ' : 'Z',
+      valueColumn: columns.includes('P') ? 'P' : columns[3] || null
+    }
+  };
+}
+
+function parseGeneralNumericTable(rawLines, parsedLines, delimiter) {
+  let headerIndex = -1;
+
+  for (let i = 0; i < parsedLines.length - 1; i++) {
+    const header = parsedLines[i].filter(Boolean);
+    const next = parsedLines[i + 1];
+
+    const headerHasText = header.some(cell => toNumber(cell) === null);
+    const nextHasNumbers = next.filter(cell => toNumber(cell) !== null).length >= 2;
+
+    if (header.length >= 2 && headerHasText && nextHasNumbers) {
+      headerIndex = i;
+      break;
+    }
+  }
+
+  if (headerIndex === -1) {
+    throw new Error('Could not find a numeric table in this TXT/CSV file.');
+  }
+
+  const columns = makeUniqueColumns(parsedLines[headerIndex].filter(Boolean));
+
+  const rows = rawLines
+    .slice(headerIndex + 1)
+    .map(line => {
+      const cells = parseLine(line, delimiter);
+      const row = {};
+
+      columns.forEach((column, index) => {
+        const raw = cells[index] ?? '';
+        const num = toNumber(raw);
+
+        row[column] = num ?? raw;
+      });
+
+      return row;
+    })
+    .filter(row =>
+      Object.values(row).some(value => value !== '' && value !== null && value !== undefined)
+    );
+
+  if (!rows.length) {
+    throw new Error('A header row was found, but no data rows were found below it.');
+  }
+
+  return {
+    metadata: {},
+    columns,
+    rows,
+    derived: {
+      columns: []
+    },
+    units: {}
+  };
+}
 
 function makeUniqueColumns(columns) {
- const seen = {};
+  const seen = {};
 
+  return columns.map((column, index) => {
+    const clean = column || `Column ${index + 1}`;
 
- return columns.map((column, index) => {
-   const clean = column || `Column ${index + 1}`;
+    if (!seen[clean]) {
+      seen[clean] = 1;
+      return clean;
+    }
 
-
-   if (!seen[clean]) {
-     seen[clean] = 1;
-     return clean;
-   }
-
-
-   seen[clean] += 1;
-   return `${clean} ${seen[clean]}`;
- });
+    seen[clean] += 1;
+    return `${clean} ${seen[clean]}`;
+  });
 }
-
-
-function addDerivedValues(rows, metadata, columns) {
- const width = findMetadataNumber(metadata, ['width']);
- const thickness = findMetadataNumber(metadata, ['thickness']);
- const span = findMetadataNumber(metadata, ['span', 'gauge length', 'length']);
-
-
- const area = width && thickness ? width * thickness : null;
-
-
- const forceColumn = findColumn(columns, [
-   'force',
-   'load'
- ]);
-
-
- const elongationColumn = findColumn(columns, [
-   'elongation',
-   'extension',
-   'displacement',
-   'position'
- ]);
-
-
- const derivedColumns = [];
-
-
- for (const row of rows) {
-   const force = forceColumn ? toNumber(row[forceColumn]) : null;
-   const elongation = elongationColumn ? toNumber(row[elongationColumn]) : null;
-
-
-   if (span && elongation !== null) {
-     row['Engineering Strain'] = elongation / span;
-   }
-
-
-   if (area && force !== null) {
-     row['Engineering Stress'] = force / area;
-   }
- }
-
-
- if (span && elongationColumn) derivedColumns.push('Engineering Strain');
- if (area && forceColumn) derivedColumns.push('Engineering Stress');
-
-
- return {
-   width,
-   thickness,
-   span,
-   area,
-   forceColumn,
-   elongationColumn,
-   columns: derivedColumns
- };
-}
-
-
-function findMetadataNumber(metadata, possibleNames) {
- const entry = Object.entries(metadata).find(([key]) =>
-   possibleNames.some(name =>
-     key.toLowerCase().includes(name.toLowerCase())
-   )
- );
-
-
- if (!entry) return null;
-
-
- return toNumber(entry[1]);
-}
-
-
-function findColumn(columns, possibleNames) {
- return columns.find(column =>
-   possibleNames.some(name =>
-     column.toLowerCase().includes(name.toLowerCase())
-   )
- );
-}
-
-
-function parseCSVLine(line) {
- const cells = [];
- let current = '';
- let quoted = false;
-
-
- for (let i = 0; i < line.length; i++) {
-   const char = line[i];
-
-
-   if (char === '"') {
-     quoted = !quoted;
-   } else if (char === ',' && !quoted) {
-     cells.push(current);
-     current = '';
-   } else {
-     current += char;
-   }
- }
-
-
- cells.push(current);
-
-
- return cells.map(cell => cell.trim().replace(/^"|"$/g, ''));
-}
-
-
-

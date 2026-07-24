@@ -69,6 +69,15 @@ body.light .viewer-container { background: radial-gradient(circle at top, rgba(9
 .metadata-item span:first-child { color: var(--muted); }
 .summary-text { color: var(--muted); line-height: 1.5; font-size: 14px; }
 .data-table { max-height: 330px; overflow: auto; font-size: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.layer-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.toggle-off {
+  opacity: 0.65;
+}
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
 th { position: sticky; top: 0; background: var(--panel-2); color: var(--muted); }

@@ -1,0 +1,47 @@
+{
+  "canonical_coordinate_system": "xct_part_mm",
+  "part_dimensions_mm": {
+    "length_x": 9.0,
+    "width_y": 5.0,
+    "height_z": 5.0
+  },
+  "xct_volume_mapping": {
+    "tif_col": {
+      "to": "x_local",
+      "flip": false
+    },
+    "tif_row": {
+      "to": "y_local",
+      "flip": true
+    },
+    "tif_slice": {
+      "to": "z_mm",
+      "flip": false
+    }
+  },
+  "xct_tiff_geometry": {
+    "spacing_mm": {
+      "x": 0.011953126,
+      "y": 0.011953126,
+      "z": 0.011953126
+    },
+    "origin_mm": {
+      "x": -0.126,
+      "y": -0.130,
+      "z": -0.130
+    },
+    "origin_note": "Initial centered-crop values for 774 x 440 x 440 voxels. Replace only if authoritative export-origin metadata is available."
+  },
+  "viewer_mapping": {
+    "from": "xct_part_mm",
+    "to": "main_stl_viewer",
+    "method": "physical_mm_identity"
+  },
+  "registration_notes": {
+    "method": "NIST 3-2-1 datum registration performed before dataset export",
+    "primary_datum": "EDM cut surface; normal aligned to -Z",
+    "secondary_datum": "-Y face",
+    "tertiary_datum": "-X face",
+    "source": "NIST Journal of Research 125:125031 (2020), section 3.3"
+  }
+}
