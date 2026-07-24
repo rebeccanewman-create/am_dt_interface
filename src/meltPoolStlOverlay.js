@@ -20,7 +20,6 @@ const overlayState = {
   registration: null,
 
   modelVisible: true,
-  showOutsideXct: false,
   overlayEnabled: true
 };
 
@@ -131,7 +130,6 @@ function configureControls(viewer) {
   const pointSizeSlider = document.getElementById('stlPointSize');
   const colorSelect = document.getElementById('stlColorBy');
   const modelVisibleToggle = document.getElementById('stlModelVisibleToggle');
-  const showOutsideToggle = document.getElementById('stlShowOutsideXct');
   const overlayToggle = document.getElementById('meltPoolOverlayToggle');
 
   const layers = [...new Set(allRows.map(row => row.layer))].sort((a, b) => a - b);
@@ -256,16 +254,6 @@ function configureControls(viewer) {
       setModelVisibility(overlayState.modelVisible);
       renderStlMeltPoolOverlay(viewer);
     });
-  }
-
-  if (showOutsideToggle) {
-    showOutsideToggle.checked = false;
-    overlayState.showOutsideXct = false;
-
-    showOutsideToggle.onchange = () => {
-      overlayState.showOutsideXct = showOutsideToggle.checked;
-      renderStlMeltPoolOverlay(viewer);
-    };
   }
 
   if (overlayToggle) {
@@ -441,7 +429,9 @@ function setMeltPoolOverlayVisibility() {
 function filterRowsForDisplay() {
   return allRows.filter(row => {
     if (row.partId !== overlayState.currentPart) return false;
-    if (!overlayState.showOutsideXct && row.displayEligible === false) return false;
+
+    // Permanently exclude points classified outside the XCT material region.
+    if (row.displayEligible === false) return false;
 
     return (
       row.layer >= overlayState.startLayer &&
