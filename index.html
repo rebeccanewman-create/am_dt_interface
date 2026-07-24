@@ -119,20 +119,70 @@
     }
 
     .app-layout {
-      height: calc(100vh - 64px);
-      display: grid;
-      grid-template-columns: 340px minmax(0, 1fr) 380px;
-      gap: 1rem;
-      padding: 1rem;
-      overflow: hidden;
-    }
+  height: calc(100vh - 64px);
+  min-height: 0;
+  max-height: calc(100vh - 64px);
 
-    .sidebar,
-    .analytics-sidebar {
-      overflow-y: auto;
-      padding-right: 0.25rem;
-      min-width: 0;
-    }
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr) 380px;
+  gap: 1rem;
+  padding: 1rem;
+
+  overflow: hidden;
+}
+
+.sidebar,
+.analytics-sidebar {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+
+  overflow-x: hidden;
+  overflow-y: auto;
+
+  padding-right: 0.5rem;
+  padding-bottom: 1rem;
+
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.sidebar::-webkit-scrollbar,
+.analytics-sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.sidebar::-webkit-scrollbar-track,
+.analytics-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb,
+.analytics-sidebar::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover,
+.analytics-sidebar::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+/* Prevent the left panels from shrinking and enable sidebar scrolling. */
+.sidebar {
+  display: block;
+  min-height: 0;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 0.5rem;
+  padding-bottom: 1rem;
+  scrollbar-gutter: stable;
+}
+
+.sidebar > .panel {
+  flex-shrink: 0;
+}
 
     .workspace {
       min-width: 0;
