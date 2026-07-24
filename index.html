@@ -185,13 +185,12 @@
 }
 
     .workspace {
-      min-width: 0;
-      min-height: 0;
-      display: grid;
-      grid-template-rows: minmax(420px, 1fr) auto;
-      gap: 1rem;
-      overflow: hidden;
-    }
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
 
     .panel,
     .viewer-shell,
@@ -646,43 +645,6 @@
         </div>
 
         <div id="viewerContainer"></div>
-      </section>
-
-      <section class="frame-shell">
-        <h2>Melt Pool Frame Viewer</h2>
-
-        <p class="note">
-          Shows the frame-by-frame melt pool image and 2D plot if processed frame files are included.
-        </p>
-
-        <div class="heatmap-layout">
-          <div>
-            <canvas id="meltPoolHeatmapCanvas" width="500" height="500"></canvas>
-          </div>
-
-          <div>
-            <img id="meltPoolFrameImage" alt="Melt pool frame" />
-            <p id="meltPoolFrameStatus" class="note">
-              Load processed melt pool frame data to begin.
-            </p>
-          </div>
-        </div>
-
-        <label for="meltPoolValueMode">
-          <strong>Frame Viewer Mode</strong>
-        </label>
-        <select id="meltPoolValueMode">
-          <option value="heatmap_value">Measured intensity/spreading</option>
-          <option value="heatmap_predicted_clamped">Predicted intensity/spreading</option>
-          <option value="prediction_abs_error">Prediction error</option>
-        </select>
-
-        <label for="meltPoolSlider">
-          <strong>Frame Slider</strong>
-        </label>
-        <input id="meltPoolSlider" type="range" min="0" max="0" value="0" />
-
-        <div id="meltPoolReadout" class="metadata-list"></div>
       </section>
     </section>
 

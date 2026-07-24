@@ -1,7 +1,6 @@
 import { ModelViewer } from './viewer.js';
 import { state } from './state.js';
 import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js';
-import { setupMeltPoolHeatmapFromFolder } from './meltPoolHeatmap.js';
 import { setupPartComparisonFromFolder } from './partComparison.js';
 import { setupDTQueryFromFolder } from './dtQuery.js';
 import { setupXCTOverlayFromFolder } from './xctOverlay.js';
@@ -79,18 +78,6 @@ function setupPartFolderChooser(viewer) {
       const overlayStatus = document.getElementById('stlOverlayStatus');
       if (overlayStatus) {
         overlayStatus.textContent = '3D overlay failed to load. Check the console for details.';
-      }
-    }
-
-    try {
-      await setupMeltPoolHeatmapFromFolder(files);
-      console.log('Melt pool frame viewer loaded.');
-    } catch (error) {
-      console.error('Frame viewer load error:', error);
-
-      const frameStatus = document.getElementById('meltPoolFrameStatus');
-      if (frameStatus) {
-        frameStatus.textContent = 'Frame viewer failed to load. Check the console for details.';
       }
     }
 
@@ -198,16 +185,11 @@ function renderFileList(files) {
 
 function resetPageMessages() {
   const comparisonSummary = document.getElementById('partComparisonSummary');
-  const frameStatus = document.getElementById('meltPoolFrameStatus');
   const overlayStatus = document.getElementById('stlOverlayStatus');
   const dtOutput = document.getElementById('dtAnswerOutput');
 
   if (comparisonSummary) {
     comparisonSummary.textContent = 'Loading part comparison...';
-  }
-
-  if (frameStatus) {
-    frameStatus.textContent = 'Checking for processed melt pool frame data...';
   }
 
   if (overlayStatus) {
