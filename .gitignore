@@ -1,5 +1,7 @@
 .venv/
+venv/
 raw/
+data/raw
 processed/
 build/
 geometry/
