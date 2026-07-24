@@ -5,11 +5,6 @@ import { loadDTRegistration, mapPartLocalToViewer } from './coordinateMapper.js'
 let allRows = [];
 let overlayObject = null;
 let modelRoot = null;
-let modelBox = null;
-
-const PART_LENGTH_X_MM = 9;
-const PART_WIDTH_Y_MM = 5;
-const PART_HEIGHT_Z_MM = 5; // 250 layers × 0.02 mm
 
 const MAX_POINTS_TO_RENDER = 100000;
 
@@ -25,52 +20,13 @@ const overlayState = {
   registration: null,
 
   modelVisible: true,
-
-  flipX: false,
-  flipY: false,
-  flipZ: false
+  showOutsideXct: false,
+  overlayEnabled: true
 };
-
-const alignmentState = {
-  rotationAxis: 'none',
-  rotationCcwDeg: 0,
-  flipX: false,
-  flipY: false,
-  flipZ: false
-};
-
-async function loadAlignmentFromManifest(files) {
-  const manifestFile = files.find(file => {
-    const path = (file.webkitRelativePath || file.name).toLowerCase();
-    return path.endsWith('manifest.json');
-  });
-
-  if (!manifestFile) {
-    console.warn('No manifest.json found. Using default coordinate alignment.');
-    return;
-  }
-
-  try {
-    const manifest = JSON.parse(await manifestFile.text());
-    const alignment = manifest.coordinate_alignment || {};
-
-    console.log('Manifest coordinate_alignment:', alignment);
-
-    alignmentState.rotationAxis = String(alignment.rotation_axis ?? 'none').toLowerCase();
-    alignmentState.rotationCcwDeg = Number(alignment.rotation_ccw_deg ?? 0);
-    alignmentState.flipX = Boolean(alignment.flip_x);
-    alignmentState.flipY = Boolean(alignment.flip_y);
-    alignmentState.flipZ = Boolean(alignment.flip_z);
-
-    console.log('Loaded coordinate alignment from manifest:', alignmentState);
-  } catch (error) {
-    console.warn('Could not read coordinate alignment from manifest:', error);
-  }
-}
 
 export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
-  await loadAlignmentFromManifest(files);
   modelRoot = findModelRoot(viewer);
+  overlayState.viewer = viewer;
   overlayState.registration = await loadDTRegistration(files);
 
   if (!modelRoot) {
@@ -81,8 +37,6 @@ export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
   // Make sure the STL is restored to normal when this loads.
   restoreModelMaterial();
   setModelVisibility(true);
-
-  modelBox = new THREE.Box3().setFromObject(modelRoot);
 
   const masterFile = findMasterMeltPoolFile(files);
 
@@ -119,11 +73,18 @@ export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
     `Loaded ${allRows.length.toLocaleString()} melt pool points from ${masterFile.name}. Parts: ${parts.join(', ')}. Layers: ${layers[0]}–${layers[layers.length - 1]}.`
   );
 
-  console.log('STL model bounds:', modelBox);
+  console.log('Melt-pool coordinates are rendered in physical millimetres.');
   console.log('Loaded melt pool rows:', allRows.length);
 }
 
 function findMasterMeltPoolFile(files) {
+  const registered = files.find(file => {
+    const name = file.name.toLowerCase();
+    return name === 'meltpool_points_master_registered.csv';
+  });
+
+  if (registered) return registered;
+
   return files.find(file => {
     const name = file.name.toLowerCase();
 
@@ -170,6 +131,8 @@ function configureControls(viewer) {
   const pointSizeSlider = document.getElementById('stlPointSize');
   const colorSelect = document.getElementById('stlColorBy');
   const modelVisibleToggle = document.getElementById('stlModelVisibleToggle');
+  const showOutsideToggle = document.getElementById('stlShowOutsideXct');
+  const overlayToggle = document.getElementById('meltPoolOverlayToggle');
 
   const layers = [...new Set(allRows.map(row => row.layer))].sort((a, b) => a - b);
   const parts = [...new Set(allRows.map(row => row.partId))].sort((a, b) => a - b);
@@ -178,14 +141,8 @@ function configureControls(viewer) {
   const maxLayer = Math.max(...layers);
 
   overlayState.startLayer = minLayer;
-  overlayState.endLayer = minLayer;
+  overlayState.endLayer = maxLayer;
   overlayState.currentPart = parts[0];
-
-  const alignmentState = {
-  rotationCcwDeg: 0,
-  flipX: false,
-  flipY: false
-};
 
   if (partSelect) {
     partSelect.innerHTML = parts
@@ -225,7 +182,7 @@ function configureControls(viewer) {
   if (endLayerInput) {
     endLayerInput.min = minLayer;
     endLayerInput.max = maxLayer;
-    endLayerInput.value = minLayer;
+    endLayerInput.value = maxLayer;
 
     endLayerInput.addEventListener('change', () => {
       overlayState.endLayer = clampLayer(Number(endLayerInput.value), minLayer, maxLayer);
@@ -250,7 +207,7 @@ function configureControls(viewer) {
   if (layerSlider) {
     layerSlider.min = minLayer;
     layerSlider.max = maxLayer;
-    layerSlider.value = minLayer;
+    layerSlider.value = maxLayer;
 
     layerSlider.addEventListener('input', () => {
       overlayState.endLayer = Number(layerSlider.value);
@@ -299,6 +256,29 @@ function configureControls(viewer) {
       setModelVisibility(overlayState.modelVisible);
       renderStlMeltPoolOverlay(viewer);
     });
+  }
+
+  if (showOutsideToggle) {
+    showOutsideToggle.checked = false;
+    overlayState.showOutsideXct = false;
+
+    showOutsideToggle.onchange = () => {
+      overlayState.showOutsideXct = showOutsideToggle.checked;
+      renderStlMeltPoolOverlay(viewer);
+    };
+  }
+
+  if (overlayToggle) {
+    overlayState.overlayEnabled = true;
+    overlayToggle.textContent = 'Hide melt-pool overlay';
+
+    overlayToggle.onclick = () => {
+      overlayState.overlayEnabled = !overlayState.overlayEnabled;
+      overlayToggle.textContent = overlayState.overlayEnabled
+        ? 'Hide melt-pool overlay'
+        : 'Show melt-pool overlay';
+      renderStlMeltPoolOverlay(viewer);
+    };
   }
 
   updateLayerLabel();
@@ -350,7 +330,7 @@ function restoreModelMaterial() {
 function renderStlMeltPoolOverlay(viewer) {
   const scene = viewer.scene;
 
-  if (!scene || !modelRoot || !modelBox) {
+  if (!scene || !modelRoot) {
     updateStatus('STL overlay is missing model information.');
     return;
   }
@@ -359,6 +339,12 @@ function renderStlMeltPoolOverlay(viewer) {
   setModelVisibility(overlayState.modelVisible);
 
   removeExistingOverlay(scene);
+
+  if (!overlayState.overlayEnabled) {
+    updateStatus('Melt-pool overlay is hidden.');
+    updateReadout(null, 0, 0);
+    return;
+  }
 
   let rowsToShow = filterRowsForDisplay();
 
@@ -409,8 +395,9 @@ function renderStlMeltPoolOverlay(viewer) {
     transparent: true,
     opacity: 0.95,
 
-    // Keep overlay visible even if the STL is on.
-    depthTest: false,
+    // Respect surface occlusion so internal/behind-surface points do not
+    // visually bleed through the model.
+    depthTest: true,
     depthWrite: false
   });
 
@@ -454,6 +441,7 @@ function setMeltPoolOverlayVisibility() {
 function filterRowsForDisplay() {
   return allRows.filter(row => {
     if (row.partId !== overlayState.currentPart) return false;
+    if (!overlayState.showOutsideXct && row.displayEligible === false) return false;
 
     return (
       row.layer >= overlayState.startLayer &&
@@ -476,80 +464,27 @@ function downsampleRows(rows, maxPoints) {
 }
 
 function mapLocalPartPointToStl(row) {
+  const xLocal = Number.isFinite(row.registeredXctX)
+    ? row.registeredXctX
+    : row.xLocal;
+  const yLocal = Number.isFinite(row.registeredXctY)
+    ? row.registeredXctY
+    : row.yLocal;
+  const zMm = Number.isFinite(row.registeredXctZ)
+    ? row.registeredXctZ
+    : row.zMm;
+
   return mapPartLocalToViewer(
     {
-      xLocal: row.xLocal,
-      yLocal: row.yLocal,
-      zMm: row.zMm
+      xLocal,
+      yLocal,
+      zMm
     },
-    modelBox,
-    overlayState.registration
+    modelRoot,
+    overlayState.registration,
+    Number.isFinite(row.registeredXctX) ? 'xct' : 'melt_pool',
+    row.partId
   );
-}
-
-function apply3DCoordinateAlignment(point) {
-  let x = clamp01(point.x);
-  let y = clamp01(point.y);
-  let z = clamp01(point.z);
-
-  if (alignmentState.flipX) x = 1 - x;
-  if (alignmentState.flipY) y = 1 - y;
-  if (alignmentState.flipZ) z = 1 - z;
-
-  const rotation = ((alignmentState.rotationCcwDeg % 360) + 360) % 360;
-  const axis = alignmentState.rotationAxis;
-
-  if (axis === 'x') {
-    const rotated = rotatePair(y, z, rotation);
-    y = rotated.a;
-    z = rotated.b;
-  }
-
-  if (axis === 'y') {
-    const rotated = rotatePair(x, z, rotation);
-    x = rotated.a;
-    z = rotated.b;
-  }
-
-  if (axis === 'z') {
-    const rotated = rotatePair(x, y, rotation);
-    x = rotated.a;
-    y = rotated.b;
-  }
-
-  return {
-    x: clamp01(x),
-    y: clamp01(y),
-    z: clamp01(z)
-  };
-}
-
-function rotatePair(a, b, rotation) {
-  a = clamp01(a);
-  b = clamp01(b);
-
-  if (rotation === 90) {
-    return {
-      a: 1 - b,
-      b: a
-    };
-  }
-
-  if (rotation === 180) {
-    return {
-      a: 1 - a,
-      b: 1 - b
-    };
-  }
-
-  if (rotation === 270) {
-    return {
-      a: b,
-      b: 1 - a
-    };
-  }
-
-  return { a, b };
 }
 
 function removeExistingOverlay(scene) {
@@ -580,6 +515,13 @@ function cleanMasterRow(row) {
     xLocal: toNumber(row.x_local),
     yLocal: toNumber(row.y_local),
     zMm: toNumber(row.z_mm),
+
+    registeredXctX: toNumber(row.registered_xct_x),
+    registeredXctY: toNumber(row.registered_xct_y),
+    registeredXctZ: toNumber(row.registered_xct_z),
+    insideXctMaterial: toBooleanOrNull(row.inside_xct_material),
+    displayEligible: toBooleanOrNull(row.display_eligible),
+    distanceToXctMaterialMm: toNumber(row.distance_to_xct_material_mm),
 
     powerW: toNumber(row.power_w),
 
@@ -757,4 +699,16 @@ function formatNumber(value) {
   return Number(value).toLocaleString(undefined, {
     maximumFractionDigits: 4
   });
+}
+
+function toBooleanOrNull(value) {
+  if (value === true || String(value).toLowerCase() === 'true' || value === 1 || value === '1') {
+    return true;
+  }
+
+  if (value === false || String(value).toLowerCase() === 'false' || value === 0 || value === '0') {
+    return false;
+  }
+
+  return null;
 }

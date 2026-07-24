@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { loadDTRegistration, mapPartLocalToViewer } from './coordinateMapper.js';
+import { state } from './state.js';
+import {
+  loadDTRegistration,
+  mapPartLocalToViewer,
+  placePhysicalObjectInViewer
+} from './coordinateMapper.js';
 
 const xctState = {
   viewer: null,
@@ -8,7 +13,7 @@ const xctState = {
   surfaceFiles: [],
   pointGroup: null,
   surfaceGroup: null,
-  modelBox: null,
+  modelRoot: null,
   registration: null,
 
   currentPart: 1,
@@ -28,6 +33,11 @@ const xctState = {
 export async function setupXCTOverlayFromFolder(viewer, files) {
   xctState.viewer = viewer;
   xctState.registration = await loadDTRegistration(files);
+  xctState.modelRoot =
+    state.model ||
+    viewer.model ||
+    viewer.currentModel ||
+    null;
 
   const status = document.getElementById('xctStatus');
 
@@ -42,13 +52,11 @@ export async function setupXCTOverlayFromFolder(viewer, files) {
     return;
   }
 
-  xctState.modelBox = getViewerModelBox(viewer);
-
-  if (!xctState.modelBox) {
+  if (!xctState.modelRoot) {
     if (status) {
-      status.textContent = 'XCT files found, but model bounds could not be detected.';
+      status.textContent = 'XCT files found, but the CAD model could not be detected.';
     }
-    console.warn('Could not determine viewer model bounds for XCT overlay.');
+    console.warn('Could not determine the CAD model root for XCT overlay.');
     return;
   }
 
@@ -311,8 +319,10 @@ function mapXctPointToModel(row) {
       yLocal: row.yLocal,
       zMm: row.zMm
     },
-    xctState.modelBox,
-    xctState.registration
+    xctState.modelRoot,
+    xctState.registration,
+    'xct',
+    row.partId
   );
 }
 
@@ -338,11 +348,21 @@ async function loadXctSurfaces() {
       });
 
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = `XCT surface STL Part ${detectPartId(file.name) ?? 'unknown'}`;
+      const partId = detectPartId(file.name);
+      mesh.name = `XCT surface STL Part ${partId ?? 'unknown'}`;
 
-      normalizeSurfaceMeshToModelBox(mesh);
+      // The NIST XCT STL was already registered with a 3-2-1 datum and
+      // exported in part-coordinate millimetres. Preserve those coordinates.
+      // Never normalize or center it independently of the CAD.
+      placePhysicalObjectInViewer(
+        mesh,
+        xctState.modelRoot,
+        xctState.registration,
+        'xct',
+        partId
+      );
 
-      mesh.userData.partId = detectPartId(file.name);
+      mesh.userData.partId = partId;
       mesh.visible = false;
 
       xctState.surfaceGroup.add(mesh);
@@ -350,37 +370,6 @@ async function loadXctSurfaces() {
       console.warn('Could not load XCT surface STL:', file.name, error);
     }
   }
-}
-
-function normalizeSurfaceMeshToModelBox(mesh) {
-  const targetBox = xctState.modelBox;
-
-  if (!targetBox) return;
-
-  const sourceBox = new THREE.Box3().setFromObject(mesh);
-
-  const sourceSize = new THREE.Vector3();
-  const targetSize = new THREE.Vector3();
-
-  sourceBox.getSize(sourceSize);
-  targetBox.getSize(targetSize);
-
-  const scale = Math.min(
-    targetSize.x / Math.max(sourceSize.x, 1e-9),
-    targetSize.y / Math.max(sourceSize.y, 1e-9),
-    targetSize.z / Math.max(sourceSize.z, 1e-9)
-  );
-
-  mesh.scale.setScalar(scale);
-
-  const scaledBox = new THREE.Box3().setFromObject(mesh);
-  const scaledCenter = new THREE.Vector3();
-  const targetCenter = new THREE.Vector3();
-
-  scaledBox.getCenter(scaledCenter);
-  targetBox.getCenter(targetCenter);
-
-  mesh.position.add(targetCenter.sub(scaledCenter));
 }
 
 function updateSurfaceVisibility() {
@@ -423,21 +412,6 @@ function removeExistingXctGroups(viewer) {
   for (const group of oldGroups) {
     viewer.scene.remove(group);
   }
-}
-
-function getViewerModelBox(viewer) {
-  const model =
-    viewer.model ||
-    viewer.currentModel ||
-    viewer.object ||
-    viewer.mesh ||
-    null;
-
-  if (!model) {
-    return null;
-  }
-
-  return new THREE.Box3().setFromObject(model);
 }
 
 function findFile(files, targetName) {

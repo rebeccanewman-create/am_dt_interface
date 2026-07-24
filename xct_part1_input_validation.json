@@ -1,0 +1,39 @@
+{
+  "validation_scope": "Supplied Overhang Part X4 Part 1 XCT surface and representative TIFF",
+  "surface_stl": {
+    "triangle_count": 8560096,
+    "raw_bounds_mm": {
+      "min": [
+        -0.0829502344,
+        -0.0934725478,
+        -0.1389194876
+      ],
+      "max": [
+        8.9837989807,
+        5.0017957687,
+        4.7943339348
+      ]
+    },
+    "supplemental_axis_planes_mm": {
+      "x_min": 0.0077628801,
+      "x_max": 8.8590183258,
+      "y_min": 0.0064825453,
+      "y_max": 4.8990588188,
+      "z_min": 0.0063449284,
+      "z_max": 4.6070842743
+    }
+  },
+  "representative_tiff": {
+    "width_px": 774,
+    "height_px": 440,
+    "bit_depth": 16,
+    "pixels_per_mm_x": 83.661005,
+    "pixels_per_mm_y": 83.661005,
+    "voxel_spacing_mm_xy": 0.0119530001
+  },
+  "interpretation": [
+    "The XCT files are already close to the nominal part axes and millimetre scale.",
+    "The surviving Z extent is smaller than the nominal 5 mm because material was removed by EDM.",
+    "Independent fit-to-box scaling is not a valid registration step."
+  ]
+}

@@ -30,6 +30,8 @@ PART_LENGTH_X_MM = 9.0
 PART_WIDTH_Y_MM = 5.0
 PART_HEIGHT_Z_MM = 5.0
 LAYER_THICKNESS_MM = 0.02
+DEFAULT_XCT_PIXELS_PER_MM = 83.661005
+DEFAULT_XCT_VOXEL_MM = 1.0 / DEFAULT_XCT_PIXELS_PER_MM
 
 # TIFF processing settings.
 # Increase PIXEL_STRIDE for faster/lighter processing.
@@ -300,14 +302,23 @@ def validate_xct_registration_config(config):
         )
 
 
-def map_xct_voxel_to_part_local(col_norm, row_norm, slice_norm, config):
+def map_xct_voxel_to_part_local(
+    col_px,
+    row_px,
+    slice_index,
+    image_width_px,
+    image_height_px,
+    total_slices,
+    config
+):
     """
-    Converts normalized TIFF coordinates into the shared part_local_mm coordinate system.
+    Converts an XCT voxel center into the NIST-registered part coordinate
+    system in physical millimetres.
 
     Inputs:
-    - col_norm: image column, 0 to 1
-    - row_norm: image row, 0 to 1
-    - slice_norm: slice number, 0 to 1
+    TIFF scaling is read from xct_tiff_geometry when present. Otherwise the
+    NIST dataset value of 83.661005 pixels/mm is used. The registered crop is
+    centered around the nominal 9 x 5 x 5 mm design envelope.
 
     Output:
     - x_local, y_local, z_mm in millimeters
@@ -319,35 +330,66 @@ def map_xct_voxel_to_part_local(col_norm, row_norm, slice_norm, config):
     width_y = safe_number(dimensions.get("width_y"), PART_WIDTH_Y_MM)
     height_z = safe_number(dimensions.get("height_z"), PART_HEIGHT_Z_MM)
 
-    source_values = {
-        "tif_col": float(col_norm),
-        "tif_row": float(row_norm),
-        "tif_slice": float(slice_norm)
+    geometry = config.get("xct_tiff_geometry", {})
+    spacing = geometry.get("spacing_mm", {})
+    spacing_x = safe_number(spacing.get("x"), DEFAULT_XCT_VOXEL_MM)
+    spacing_y = safe_number(spacing.get("y"), DEFAULT_XCT_VOXEL_MM)
+    spacing_z = safe_number(spacing.get("z"), DEFAULT_XCT_VOXEL_MM)
+
+    crop_size = {
+        "tif_col": image_width_px * spacing_x,
+        "tif_row": image_height_px * spacing_y,
+        "tif_slice": total_slices * spacing_z
+    }
+    default_origin = {
+        "tif_col": (length_x - crop_size["tif_col"]) * 0.5,
+        "tif_row": (width_y - crop_size["tif_row"]) * 0.5,
+        "tif_slice": (height_z - crop_size["tif_slice"]) * 0.5
+    }
+    configured_origin = geometry.get("origin_mm", {})
+    source_origins = {
+        "tif_col": safe_number(configured_origin.get("x"), default_origin["tif_col"]),
+        "tif_row": safe_number(configured_origin.get("y"), default_origin["tif_row"]),
+        "tif_slice": safe_number(configured_origin.get("z"), default_origin["tif_slice"])
+    }
+    source_spacing = {
+        "tif_col": spacing_x,
+        "tif_row": spacing_y,
+        "tif_slice": spacing_z
+    }
+    source_indices = {
+        "tif_col": float(col_px),
+        "tif_row": float(row_px),
+        "tif_slice": float(slice_index - 1)
     }
 
-    normalized_result = {
-        "x_local": None,
-        "y_local": None,
-        "z_mm": None
-    }
+    physical_result = {"x_local": None, "y_local": None, "z_mm": None}
 
     for source_axis, rule in mapping.items():
         target_axis = rule["to"]
-        value = source_values[source_axis]
+        index = source_indices[source_axis]
 
         if rule.get("flip", False):
-            value = 1 - value
+            count = {
+                "tif_col": image_width_px,
+                "tif_row": image_height_px,
+                "tif_slice": total_slices
+            }[source_axis]
+            index = (count - 1) - index
 
-        normalized_result[target_axis] = clamp01(value)
+        physical_result[target_axis] = (
+            source_origins[source_axis]
+            + (index + 0.5) * source_spacing[source_axis]
+        )
 
-    x_local = normalized_result["x_local"] * length_x
-    y_local = normalized_result["y_local"] * width_y
-    z_mm = normalized_result["z_mm"] * height_z
+    x_local = float(physical_result["x_local"])
+    y_local = float(physical_result["y_local"])
+    z_mm = float(physical_result["z_mm"])
 
     return {
-        "x_norm": normalized_result["x_local"],
-        "y_norm": normalized_result["y_local"],
-        "z_norm": normalized_result["z_mm"],
+        "x_norm": x_local / length_x,
+        "y_norm": y_local / width_y,
+        "z_norm": z_mm / height_z,
         "x_local": x_local,
         "y_local": y_local,
         "z_mm": z_mm
@@ -380,7 +422,10 @@ def process_xct_tif_stack(part_id, tif_files, registration_config):
         if image.ndim == 3:
             image = image[..., 0]
 
-        # Downsample for speed.
+        original_height_px, original_width_px = image.shape[:2]
+
+        # Downsample for speed while retaining original pixel indices for
+        # physical coordinate registration.
         image = image[::PIXEL_STRIDE, ::PIXEL_STRIDE]
 
         norm = robust_normalize(image)
@@ -400,9 +445,12 @@ def process_xct_tif_stack(part_id, tif_files, registration_config):
         # If the config maps tif_row or tif_col to z_mm, then a single slice has
         # many z-values. The point data is still correctly registered.
         center_registered = map_xct_voxel_to_part_local(
-            col_norm=0.5,
-            row_norm=0.5,
-            slice_norm=slice_norm,
+            col_px=(original_width_px - 1) * 0.5,
+            row_px=(original_height_px - 1) * 0.5,
+            slice_index=slice_index,
+            image_width_px=original_width_px,
+            image_height_px=original_height_px,
+            total_slices=total_slices,
             config=registration_config
         )
 
@@ -478,13 +526,16 @@ def process_xct_tif_stack(part_id, tif_files, registration_config):
             row_px = int(rows[idx])
             col_px = int(cols[idx])
 
-            col_norm = col_px / max(width_px - 1, 1)
-            row_norm = row_px / max(height_px - 1, 1)
+            original_col_px = col_px * PIXEL_STRIDE
+            original_row_px = row_px * PIXEL_STRIDE
 
             registered = map_xct_voxel_to_part_local(
-                col_norm=col_norm,
-                row_norm=row_norm,
-                slice_norm=slice_norm,
+                col_px=original_col_px,
+                row_px=original_row_px,
+                slice_index=slice_index,
+                image_width_px=original_width_px,
+                image_height_px=original_height_px,
+                total_slices=total_slices,
                 config=registration_config
             )
 
@@ -620,6 +671,17 @@ def update_manifest(output_package, xct_summary, surface_files, registration_con
             ],
             "xct_volume_mapping": registration_config["xct_volume_mapping"],
             "viewer_mapping": registration_config["viewer_mapping"],
+            "xct_tiff_geometry": registration_config.get(
+                "xct_tiff_geometry",
+                {
+                    "spacing_mm": {
+                        "x": DEFAULT_XCT_VOXEL_MM,
+                        "y": DEFAULT_XCT_VOXEL_MM,
+                        "z": DEFAULT_XCT_VOXEL_MM
+                    },
+                    "crop_origin": "centered around nominal design envelope"
+                }
+            ),
             "registration_notes": registration_config.get(
                 "registration_notes",
                 {}
@@ -628,16 +690,17 @@ def update_manifest(output_package, xct_summary, surface_files, registration_con
 
         "coordinate_system": {
             "current_assumption": (
-                "XCT TIFF stack is converted into the shared part_local_mm "
-                "coordinate system using xct_registration_config.json."
+                "NIST registered the XCT volume with a 3-2-1 datum before "
+                "export. TIFF voxel centers are converted using physical "
+                "voxel spacing and crop origin; they are not normalized to "
+                "the CAD bounding box."
             ),
             "x_local": "part length direction in millimeters",
             "y_local": "part width/depth direction in millimeters",
             "z_mm": "build height direction in millimeters",
             "caution": (
-                "This is a first-pass registration. For rigorous alignment, use "
-                "datum features, fiducial marks, or feature-based registration "
-                "between XCT surface STL and CAD/STL."
+                "Do not independently center or scale the registered XCT "
+                "surface. The EDM cut changes the surviving Z extent."
             )
         },
 

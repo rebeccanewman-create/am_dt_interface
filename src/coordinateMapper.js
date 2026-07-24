@@ -1,18 +1,23 @@
 import * as THREE from 'three';
 
+const IDENTITY_MATRIX = [
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1
+];
+
 const DEFAULT_REGISTRATION = {
+  canonicalCoordinateSystem: 'xct_part_mm',
   partDimensionsMm: {
     lengthX: 9.0,
     widthY: 5.0,
     heightZ: 5.0
   },
-
-  viewerMapping: {
-    rotationAxis: 'none',
-    rotationCcwDeg: 0,
-    flipX: false,
-    flipY: false,
-    flipZ: false
+  sourceToCanonical: {
+    cad: IDENTITY_MATRIX,
+    xct: IDENTITY_MATRIX,
+    melt_pool: IDENTITY_MATRIX
   }
 };
 
@@ -26,150 +31,161 @@ export async function loadDTRegistration(files) {
   });
 
   if (!manifestFile) {
-    console.warn('No manifest.json found. Using default coordinate registration.');
-    return DEFAULT_REGISTRATION;
+    console.warn('No manifest.json found. Using physical millimetre coordinates.');
+    return cloneDefaultRegistration();
   }
 
   try {
     const manifest = JSON.parse(await manifestFile.text());
-
     const dims =
       manifest.part_dimensions_mm ||
       manifest.build_geometry?.part_dimensions_mm ||
       {};
 
-    const viewerMapping =
-      manifest.viewer_mapping ||
-      manifest.coordinate_alignment ||
-      {};
+    const coordinateRegistration = manifest.coordinate_registration || {};
+    const transforms = coordinateRegistration.source_to_canonical || {};
 
     const registration = {
+      canonicalCoordinateSystem:
+        coordinateRegistration.canonical_coordinate_system ||
+        manifest.canonical_coordinate_system ||
+        'xct_part_mm',
+
       partDimensionsMm: {
         lengthX: Number(dims.length_x ?? dims.lengthX ?? 9.0),
         widthY: Number(dims.width_y ?? dims.widthY ?? 5.0),
         heightZ: Number(dims.height_z ?? dims.heightZ ?? 5.0)
       },
 
-      viewerMapping: {
-        rotationAxis: String(viewerMapping.rotation_axis ?? 'none').toLowerCase(),
-        rotationCcwDeg: Number(viewerMapping.rotation_ccw_deg ?? 0),
-        flipX: Boolean(viewerMapping.flip_x),
-        flipY: Boolean(viewerMapping.flip_y),
-        flipZ: Boolean(viewerMapping.flip_z)
-      }
+      sourceToCanonical: {
+        cad: readMatrix(transforms.cad?.matrix ?? transforms.cad),
+        xct: readMatrix(transforms.xct?.matrix ?? transforms.xct),
+        melt_pool: readMatrix(
+          transforms.melt_pool?.matrix ?? transforms.melt_pool
+        )
+      },
+
+      method: coordinateRegistration.method || 'physical_mm_identity',
+      perPart: coordinateRegistration.per_part || {}
     };
 
-    console.log('Loaded shared DT coordinate registration:', registration);
-
+    console.log('Loaded physical DT registration:', registration);
     return registration;
   } catch (error) {
     console.warn('Could not load coordinate registration from manifest:', error);
-    return DEFAULT_REGISTRATION;
+    return cloneDefaultRegistration();
   }
 }
 
-export function mapPartLocalToViewer(row, modelBox, registration = DEFAULT_REGISTRATION) {
-  if (!modelBox) {
+/**
+ * Maps a point expressed in a physical source frame into the viewer.
+ *
+ * The main CAD STL is only translated to the viewer origin. It is not scaled.
+ * XCT and process coordinates therefore remain in millimetres. This replaces
+ * the former bounding-box normalization, axis swapping, and 0–1 clamping.
+ */
+export function mapPartLocalToViewer(
+  row,
+  modelRoot,
+  registration = DEFAULT_REGISTRATION,
+  source = 'xct',
+  partId = null
+) {
+  if (!modelRoot) {
     return new THREE.Vector3(0, 0, 0);
   }
 
-  const dims = registration.partDimensionsMm || DEFAULT_REGISTRATION.partDimensionsMm;
-
-  const xLocal = Number(row.xLocal ?? row.x_local);
-  const yLocal = Number(row.yLocal ?? row.y_local);
-  const zMm = Number(row.zMm ?? row.z_mm);
-
-  let point = {
-    x: clamp01(xLocal / dims.lengthX),
-    y: clamp01(zMm / dims.heightZ),
-    z: clamp01(yLocal / dims.widthY)
-  };
-
-  point = applyViewerMapping(point, registration.viewerMapping);
-
-  const size = new THREE.Vector3();
-  modelBox.getSize(size);
-
-  return new THREE.Vector3(
-    modelBox.min.x + point.x * size.x,
-    modelBox.min.y + point.y * size.y,
-    modelBox.min.z + point.z * size.z
+  const point = new THREE.Vector3(
+    readFiniteNumber(row.xLocal ?? row.x_local),
+    readFiniteNumber(row.yLocal ?? row.y_local),
+    readFiniteNumber(row.zMm ?? row.z_mm)
   );
+
+  point.applyMatrix4(getSourceMatrix(registration, source, partId));
+
+  modelRoot.updateMatrixWorld(true);
+  return modelRoot.localToWorld(point);
 }
 
-function applyViewerMapping(point, viewerMapping = DEFAULT_REGISTRATION.viewerMapping) {
-  let x = clamp01(point.x);
-  let y = clamp01(point.y);
-  let z = clamp01(point.z);
+/**
+ * Applies the same physical source-to-canonical and CAD-to-viewer transforms
+ * to an entire mesh, such as the registered XCT surface STL.
+ */
+export function placePhysicalObjectInViewer(
+  object,
+  modelRoot,
+  registration = DEFAULT_REGISTRATION,
+  source = 'xct',
+  partId = null
+) {
+  if (!object || !modelRoot) return;
 
-  if (viewerMapping.flipX) x = 1 - x;
-  if (viewerMapping.flipY) y = 1 - y;
-  if (viewerMapping.flipZ) z = 1 - z;
+  modelRoot.updateMatrixWorld(true);
 
-  const axis = String(viewerMapping.rotationAxis ?? 'none').toLowerCase();
-  const rotation = normalizeRotation(viewerMapping.rotationCcwDeg ?? 0);
+  const matrix = modelRoot.matrixWorld
+    .clone()
+    .multiply(getSourceMatrix(registration, source, partId));
 
-  if (axis === 'x') {
-    const rotated = rotatePair(y, z, rotation);
-    y = rotated.a;
-    z = rotated.b;
-  }
-
-  if (axis === 'y') {
-    const rotated = rotatePair(x, z, rotation);
-    x = rotated.a;
-    z = rotated.b;
-  }
-
-  if (axis === 'z') {
-    const rotated = rotatePair(x, y, rotation);
-    x = rotated.a;
-    y = rotated.b;
-  }
-
-  return {
-    x: clamp01(x),
-    y: clamp01(y),
-    z: clamp01(z)
-  };
+  object.matrixAutoUpdate = false;
+  object.matrix.copy(matrix);
+  object.matrixWorldNeedsUpdate = true;
 }
 
-function rotatePair(a, b, rotation) {
-  a = clamp01(a);
-  b = clamp01(b);
+export function getSourceMatrix(
+  registration = DEFAULT_REGISTRATION,
+  source = 'xct',
+  partId = null
+) {
+  const partTransform =
+    registration.perPart?.[String(partId)]?.source_to_canonical?.[source];
 
-  if (rotation === 90) {
-    return {
-      a: 1 - b,
-      b: a
-    };
-  }
+  const values =
+    partTransform?.matrix ||
+    partTransform ||
+    registration.sourceToCanonical?.[source] ||
+    IDENTITY_MATRIX;
 
-  if (rotation === 180) {
-    return {
-      a: 1 - a,
-      b: 1 - b
-    };
-  }
-
-  if (rotation === 270) {
-    return {
-      a: b,
-      b: 1 - a
-    };
-  }
-
-  return { a, b };
+  return matrixFromRowMajor(values);
 }
 
-function normalizeRotation(value) {
-  return ((Number(value) % 360) + 360) % 360;
+function readMatrix(value) {
+  if (!Array.isArray(value) || value.length !== 16) {
+    return [...IDENTITY_MATRIX];
+  }
+
+  const numbers = value.map(Number);
+  return numbers.every(Number.isFinite) ? numbers : [...IDENTITY_MATRIX];
 }
 
-function clamp01(value) {
+function matrixFromRowMajor(value) {
+  const values = readMatrix(value);
+  const matrix = new THREE.Matrix4();
+
+  matrix.set(
+    values[0], values[1], values[2], values[3],
+    values[4], values[5], values[6], values[7],
+    values[8], values[9], values[10], values[11],
+    values[12], values[13], values[14], values[15]
+  );
+
+  return matrix;
+}
+
+function readFiniteNumber(value) {
   const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
 
-  if (!Number.isFinite(number)) return 0;
-
-  return Math.max(0, Math.min(1, number));
+function cloneDefaultRegistration() {
+  return {
+    canonicalCoordinateSystem: DEFAULT_REGISTRATION.canonicalCoordinateSystem,
+    partDimensionsMm: { ...DEFAULT_REGISTRATION.partDimensionsMm },
+    sourceToCanonical: {
+      cad: [...IDENTITY_MATRIX],
+      xct: [...IDENTITY_MATRIX],
+      melt_pool: [...IDENTITY_MATRIX]
+    },
+    method: 'physical_mm_identity',
+    perPart: {}
+  };
 }

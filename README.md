@@ -1,5 +1,8 @@
 # AM Digital Twin Explorer
 
+> XCT/melt-pool registration work: see
+> [XCT_DATUM_REGISTRATION_GUIDE.md](XCT_DATUM_REGISTRATION_GUIDE.md).
+
 
 A GitHub Pages-ready web app for visualizing an additive manufacturing specimen with experimental tensile-test data.
 

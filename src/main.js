@@ -124,23 +124,12 @@ function setupPartFolderChooser(viewer) {
     } catch (error) {
       console.error('XCT overlay load error:', error);
 
-      const xctStatus = document.getElementById('xctOverlayStatus');
+      const xctStatus = document.getElementById('xctStatus');
       if (xctStatus) {
         xctStatus.textContent = 'XCT overlay failed to load. Check the console for details.';
       }
     }
 
-    try {
-  await setupXCTOverlayFromFolder(viewer, files);
-  console.log('XCT overlay loaded.');
-} catch (error) {
-  console.error('XCT overlay load error:', error);
-
-  const status = document.getElementById('xctStatus');
-  if (status) {
-    status.textContent = 'XCT overlay failed to load. Check the console for details.';
-  }
-}
   });
 }
 
