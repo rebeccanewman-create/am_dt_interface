@@ -450,6 +450,10 @@
           Shows melt pool intensity/spreading points on the STL by part and layer range.
         </p>
 
+        <button id="meltPoolOverlayToggle" type="button">
+  Hide melt-pool overlay
+</button>
+
         <label for="stlPartSelect">
           <strong>Part</strong>
         </label>
@@ -508,7 +512,79 @@
 
         <div id="stlOverlayReadout" class="metadata-list"></div>
       </section>
+
+      <section class="panel">
+  <h2>XCT Inspection Overlay</h2>
+
+  <p class="hint">
+    Toggle XCT inspection points and surface STL data on the main STL model.
+  </p>
+
+  <button id="xctOverlayToggle" type="button">
+    Hide XCT overlay
+  </button>
+
+  <label>
+    <input id="xctShowPoints" type="checkbox" checked />
+    Show XCT candidate points
+  </label>
+
+  <label>
+    <input id="xctShowSurface" type="checkbox" />
+    Show XCT surface STL
+  </label>
+
+  <label for="xctPartSelect">
+    <strong>XCT part</strong>
+  </label>
+  <select id="xctPartSelect">
+    <option value="1">Part 1</option>
+    <option value="2">Part 2</option>
+    <option value="3">Part 3</option>
+    <option value="4">Part 4</option>
+  </select>
+
+  <label>
+    <strong>XCT layer range</strong>
+  </label>
+
+  <div class="layer-filter-row">
+    <div>
+      <label for="xctStartLayer">Start</label>
+      <input id="xctStartLayer" type="number" min="1" value="1" />
+    </div>
+
+    <div>
+      <label for="xctEndLayer">End</label>
+      <input id="xctEndLayer" type="number" min="1" value="250" />
+    </div>
+  </div>
+
+  <button id="xctApplyLayerFilter" type="button">
+    Apply XCT layer filter
+  </button>
+
+  <p id="xctLayerHint" class="hint">
+    Layer range will update after an XCT package is loaded.
+  </p>
+
+  <label for="xctPointSize">
+    <strong>XCT point size</strong>
+  </label>
+  <input id="xctPointSize" type="range" min="0.5" max="8" step="0.5" value="2" />
+
+  <label for="xctMinScore">
+    <strong>Minimum candidate score</strong>
+  </label>
+  <input id="xctMinScore" type="range" min="0" max="1" step="0.05" value="0" />
+
+  <div id="xctStatus" class="query-output">
+    Upload an XCT-enhanced DT package to view XCT inspection data.
+  </div>
+</section>
     </aside>
+
+    
 
     <section class="workspace">
       <section class="viewer-shell">
@@ -587,47 +663,6 @@
 
       <section class="panel">
 
-        <section class="panel">
-  <h2>XCT Inspection Overlay</h2>
-
-  <p class="hint">
-    Show post-build XCT low-density candidates and surface STL data.
-  </p>
-
-  <label>
-    <input id="xctShowPoints" type="checkbox" checked />
-    Show XCT candidate points
-  </label>
-
-  <label>
-    <input id="xctShowSurface" type="checkbox" />
-    Show XCT surface STL
-  </label>
-
-  <label for="xctPartSelect">
-    <strong>XCT part</strong>
-  </label>
-  <select id="xctPartSelect">
-    <option value="1">Part 1</option>
-    <option value="2">Part 2</option>
-    <option value="3">Part 3</option>
-    <option value="4">Part 4</option>
-  </select>
-
-  <label for="xctPointSize">
-    <strong>XCT point size</strong>
-  </label>
-  <input id="xctPointSize" type="range" min="0.5" max="8" step="0.5" value="2" />
-
-  <label for="xctMinScore">
-    <strong>Minimum candidate score</strong>
-  </label>
-  <input id="xctMinScore" type="range" min="0" max="1" step="0.05" value="0" />
-
-  <div id="xctStatus" class="query-output">
-    Upload an XCT-enhanced DT package to view XCT inspection data.
-  </div>
-</section>
 
   <h2>Ask the Digital Twin</h2>
 

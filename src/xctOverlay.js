@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { loadDTRegistration, mapPartLocalToViewer } from './coordinateMapper.js';
 
 const xctState = {
   viewer: null,
@@ -8,25 +9,29 @@ const xctState = {
   pointGroup: null,
   surfaceGroup: null,
   modelBox: null,
+  registration: null,
 
   currentPart: 1,
   pointSize: 2,
   minScore: 0,
+
+  minLayer: 1,
+  maxLayer: 250,
+  startLayer: 1,
+  endLayer: 250,
+
+  overlayEnabled: true,
   showPoints: true,
   showSurface: false
 };
 
-const PART_LENGTH_X_MM = 9.0;
-const PART_WIDTH_Y_MM = 5.0;
-const PART_HEIGHT_Z_MM = 5.0;
-
 export async function setupXCTOverlayFromFolder(viewer, files) {
   xctState.viewer = viewer;
+  xctState.registration = await loadDTRegistration(files);
 
   const status = document.getElementById('xctStatus');
 
   const pointFile = findFile(files, 'xct_candidate_points.csv');
-
   xctState.surfaceFiles = findXctSurfaceFiles(files);
 
   if (!pointFile && xctState.surfaceFiles.length === 0) {
@@ -54,6 +59,8 @@ export async function setupXCTOverlayFromFolder(viewer, files) {
     xctState.points = [];
   }
 
+  initializeLayerRange();
+
   removeExistingXctGroups(viewer);
 
   xctState.pointGroup = new THREE.Group();
@@ -76,24 +83,62 @@ export async function setupXCTOverlayFromFolder(viewer, files) {
       <p><strong>XCT overlay loaded.</strong></p>
       <p>${xctState.points.length.toLocaleString()} candidate points loaded.</p>
       <p>${xctState.surfaceFiles.length} surface STL file(s) found.</p>
+      <p>Layer range: ${xctState.minLayer}–${xctState.maxLayer}</p>
     `;
   }
 
   console.log('XCT overlay loaded:', {
     points: xctState.points.length,
-    surfaceFiles: xctState.surfaceFiles.length
+    surfaceFiles: xctState.surfaceFiles.length,
+    minLayer: xctState.minLayer,
+    maxLayer: xctState.maxLayer
   });
 }
 
+function initializeLayerRange() {
+  const layers = xctState.points
+    .map(row => row.estimatedLayer)
+    .filter(value => Number.isFinite(value));
+
+  if (!layers.length) {
+    xctState.minLayer = 1;
+    xctState.maxLayer = 250;
+    xctState.startLayer = 1;
+    xctState.endLayer = 250;
+    return;
+  }
+
+  xctState.minLayer = Math.min(...layers);
+  xctState.maxLayer = Math.max(...layers);
+  xctState.startLayer = xctState.minLayer;
+  xctState.endLayer = xctState.maxLayer;
+}
+
 function setupXctControls() {
+  const overlayToggle = document.getElementById('xctOverlayToggle');
   const showPoints = document.getElementById('xctShowPoints');
   const showSurface = document.getElementById('xctShowSurface');
   const partSelect = document.getElementById('xctPartSelect');
   const pointSize = document.getElementById('xctPointSize');
   const minScore = document.getElementById('xctMinScore');
+  const startLayer = document.getElementById('xctStartLayer');
+  const endLayer = document.getElementById('xctEndLayer');
+  const applyLayer = document.getElementById('xctApplyLayerFilter');
+  const layerHint = document.getElementById('xctLayerHint');
+
+  if (overlayToggle) {
+    updateXctOverlayToggleButton();
+
+    overlayToggle.onclick = () => {
+      xctState.overlayEnabled = !xctState.overlayEnabled;
+      updateXctOverlayToggleButton();
+      renderXctOverlay();
+    };
+  }
 
   if (showPoints) {
     showPoints.checked = xctState.showPoints;
+
     showPoints.onchange = () => {
       xctState.showPoints = showPoints.checked;
       renderXctOverlay();
@@ -102,6 +147,7 @@ function setupXctControls() {
 
   if (showSurface) {
     showSurface.checked = xctState.showSurface;
+
     showSurface.onchange = () => {
       xctState.showSurface = showSurface.checked;
       renderXctOverlay();
@@ -110,6 +156,7 @@ function setupXctControls() {
 
   if (partSelect) {
     partSelect.value = String(xctState.currentPart);
+
     partSelect.onchange = () => {
       xctState.currentPart = Number(partSelect.value);
       renderXctOverlay();
@@ -118,6 +165,7 @@ function setupXctControls() {
 
   if (pointSize) {
     pointSize.value = String(xctState.pointSize);
+
     pointSize.oninput = () => {
       xctState.pointSize = Number(pointSize.value);
       renderXctOverlay();
@@ -126,8 +174,54 @@ function setupXctControls() {
 
   if (minScore) {
     minScore.value = String(xctState.minScore);
+
     minScore.oninput = () => {
       xctState.minScore = Number(minScore.value);
+      renderXctOverlay();
+    };
+  }
+
+  if (startLayer) {
+    startLayer.min = String(xctState.minLayer);
+    startLayer.max = String(xctState.maxLayer);
+    startLayer.value = String(xctState.startLayer);
+  }
+
+  if (endLayer) {
+    endLayer.min = String(xctState.minLayer);
+    endLayer.max = String(xctState.maxLayer);
+    endLayer.value = String(xctState.endLayer);
+  }
+
+  if (layerHint) {
+    layerHint.textContent = `Available XCT layers: ${xctState.minLayer}–${xctState.maxLayer}`;
+  }
+
+  if (applyLayer) {
+    applyLayer.onclick = () => {
+      const nextStart = Number(startLayer?.value);
+      const nextEnd = Number(endLayer?.value);
+
+      if (!Number.isFinite(nextStart) || !Number.isFinite(nextEnd)) {
+        updateStatus('Enter valid XCT start and end layers.');
+        return;
+      }
+
+      xctState.startLayer = clamp(
+        Math.min(nextStart, nextEnd),
+        xctState.minLayer,
+        xctState.maxLayer
+      );
+
+      xctState.endLayer = clamp(
+        Math.max(nextStart, nextEnd),
+        xctState.minLayer,
+        xctState.maxLayer
+      );
+
+      if (startLayer) startLayer.value = String(xctState.startLayer);
+      if (endLayer) endLayer.value = String(xctState.endLayer);
+
       renderXctOverlay();
     };
   }
@@ -138,6 +232,13 @@ function renderXctOverlay() {
 
   clearGroup(xctState.pointGroup);
 
+  if (!xctState.overlayEnabled) {
+    xctState.pointGroup.visible = false;
+    xctState.surfaceGroup.visible = false;
+    updateStatus('XCT overlay is hidden.');
+    return;
+  }
+
   xctState.pointGroup.visible = xctState.showPoints;
   xctState.surfaceGroup.visible = xctState.showSurface;
 
@@ -145,11 +246,20 @@ function renderXctOverlay() {
 
   const rows = xctState.points.filter(row =>
     row.partId === xctState.currentPart &&
-    row.candidateScore >= xctState.minScore
+    row.candidateScore >= xctState.minScore &&
+    row.estimatedLayer >= xctState.startLayer &&
+    row.estimatedLayer <= xctState.endLayer
   );
 
+  if (!xctState.showPoints) {
+    updateStatus(`XCT points are hidden. Surface display is ${xctState.showSurface ? 'on' : 'off'}.`);
+    return;
+  }
+
   if (rows.length === 0) {
-    updateStatus(`No XCT candidate points match the current filter for Part ${xctState.currentPart}.`);
+    updateStatus(
+      `No XCT candidate points match Part ${xctState.currentPart}, layers ${xctState.startLayer}–${xctState.endLayer}.`
+    );
     return;
   }
 
@@ -177,12 +287,12 @@ function renderXctOverlay() {
   );
 
   const material = new THREE.PointsMaterial({
-    size: Number(xctState.pointSize),
-    vertexColors: true,
-    sizeAttenuation: false,
-    depthTest: false,
-    depthWrite: false
-  });
+  size: Number(xctState.pointSize),
+  vertexColors: true,
+  sizeAttenuation: false,
+  depthTest: true,
+  depthWrite: true
+});
 
   const points = new THREE.Points(geometry, material);
   points.name = 'XCT low-density candidate points';
@@ -190,38 +300,19 @@ function renderXctOverlay() {
   xctState.pointGroup.add(points);
 
   updateStatus(
-    `Showing ${rows.length.toLocaleString()} XCT candidate points for Part ${xctState.currentPart}.`
+    `Showing ${rows.length.toLocaleString()} XCT candidate points for Part ${xctState.currentPart}, layers ${xctState.startLayer}–${xctState.endLayer}.`
   );
 }
 
 function mapXctPointToModel(row) {
-  const box = xctState.modelBox;
-
-  const size = new THREE.Vector3();
-  box.getSize(size);
-
-  // Prefer normalized values from backend.
-  // If missing, use local mm values.
-  const xNorm = Number.isFinite(row.xNorm)
-    ? clamp01(row.xNorm)
-    : clamp01(row.xLocal / PART_LENGTH_X_MM);
-
-  const yNorm = Number.isFinite(row.yNorm)
-    ? clamp01(row.yNorm)
-    : clamp01(row.yLocal / PART_WIDTH_Y_MM);
-
-  const zNorm = Number.isFinite(row.zNorm)
-    ? clamp01(row.zNorm)
-    : clamp01(row.zMm / PART_HEIGHT_Z_MM);
-
-  // Same base mapping as the current DT viewer:
-  // x = length direction
-  // y = build height
-  // z = part depth
-  return new THREE.Vector3(
-    box.min.x + xNorm * size.x,
-    box.min.y + zNorm * size.y,
-    box.min.z + yNorm * size.z
+  return mapPartLocalToViewer(
+    {
+      xLocal: row.xLocal,
+      yLocal: row.yLocal,
+      zMm: row.zMm
+    },
+    xctState.modelBox,
+    xctState.registration
   );
 }
 
@@ -247,12 +338,12 @@ async function loadXctSurfaces() {
       });
 
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = file.name;
+      mesh.name = `XCT surface STL Part ${detectPartId(file.name) ?? 'unknown'}`;
 
       normalizeSurfaceMeshToModelBox(mesh);
 
       mesh.userData.partId = detectPartId(file.name);
-      mesh.visible = mesh.userData.partId === xctState.currentPart;
+      mesh.visible = false;
 
       xctState.surfaceGroup.add(mesh);
     } catch (error) {
@@ -297,8 +388,23 @@ function updateSurfaceVisibility() {
 
   for (const child of xctState.surfaceGroup.children) {
     child.visible =
+      xctState.overlayEnabled &&
       xctState.showSurface &&
       child.userData.partId === xctState.currentPart;
+  }
+}
+
+function updateXctOverlayToggleButton() {
+  const button = document.getElementById('xctOverlayToggle');
+
+  if (!button) return;
+
+  if (xctState.overlayEnabled) {
+    button.textContent = 'Hide XCT overlay';
+    button.classList.remove('toggle-off');
+  } else {
+    button.textContent = 'Show XCT overlay';
+    button.classList.add('toggle-off');
   }
 }
 
@@ -430,7 +536,6 @@ function colorFromScore(score) {
 
   const color = new THREE.Color();
 
-  // Blue to red.
   color.setHSL((1 - value) * 0.65, 1.0, 0.55);
 
   return color;
@@ -443,6 +548,10 @@ function toNumber(value) {
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, Number(value)));
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
 }
 
 function clearGroup(group) {

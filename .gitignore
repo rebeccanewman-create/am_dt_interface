@@ -15,3 +15,7 @@ models/
 *.h5
 *.hdf5
 *.pkl
+
+# Python cache
+__pycache__/
+*.py[cod]

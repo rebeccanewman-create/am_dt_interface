@@ -1,5 +1,6 @@
 from pathlib import Path
 from datetime import datetime, timezone
+from scipy import ndimage
 import json
 import re
 import shutil
@@ -16,14 +17,15 @@ import tifffile
 PROJECT_ROOT = Path(r"C:\Users\rpn\OneDrive - NIST\dt_project")
 
 XCT_RAW_DIR = PROJECT_ROOT / "data" / "raw" / "xct"
-VIEWER_TEST_DIR = PROJECT_ROOT / "viewer_test"
+XCT_REGISTRATION_CONFIG = XCT_RAW_DIR / "xct_registration_config.json"
 
+VIEWER_TEST_DIR = PROJECT_ROOT / "viewer_test"
 OUTPUT_PACKAGE_NAME = "viewer_dt_package_xct"
 
 EXPECTED_PARTS = [1, 2, 3, 4]
 
-# Part dimensions used to convert normalized XCT coordinates to local mm.
-# Update these if your part dimensions change.
+# These are fallback dimensions.
+# The preferred dimensions come from xct_registration_config.json.
 PART_LENGTH_X_MM = 9.0
 PART_WIDTH_Y_MM = 5.0
 PART_HEIGHT_Z_MM = 5.0
@@ -34,7 +36,7 @@ LAYER_THICKNESS_MM = 0.02
 PIXEL_STRIDE = 4
 
 # Maximum candidate points saved per slice.
-# 50 points/slice * 440 slices * 4 parts = about 88,000 points.
+# Example: 50 points/slice * 440 slices * 4 parts = about 88,000 points.
 MAX_POINTS_PER_SLICE = 50
 
 # XCT contrast assumption.
@@ -68,7 +70,8 @@ def make_unique_output_folder(base_dir, base_name):
 def find_latest_dt_package():
     candidates = [
         folder for folder in VIEWER_TEST_DIR.iterdir()
-        if folder.is_dir() and folder.name.startswith("viewer_dt_package")
+        if folder.is_dir()
+        and folder.name.startswith("viewer_dt_package")
     ]
 
     if not candidates:
@@ -81,7 +84,7 @@ def find_latest_dt_package():
 
 
 def copy_base_package(base_package, output_package):
-    print(f"Copying base package:")
+    print("Copying base package:")
     print(f"  from: {base_package}")
     print(f"  to:   {output_package}")
 
@@ -103,20 +106,33 @@ def write_json(path, data):
 
 def natural_sort_key(path):
     text = str(path).lower()
+
     return [
         int(part) if part.isdigit() else part
         for part in re.split(r"(\d+)", text)
     ]
 
 
+def part_regex(part_id):
+    # Matches names like:
+    # part1
+    # part_1
+    # part-1
+    # part 1
+    # overhangpartx4_part1_2Cropped
+    return re.compile(
+        rf"(?:part\s*[_\-\s]?{part_id})(?:\D|$)",
+        re.IGNORECASE
+    )
+
+
 def find_part_tifs(part_id):
     all_tifs = list(XCT_RAW_DIR.rglob("*.tif")) + list(XCT_RAW_DIR.rglob("*.tiff"))
-
-    part_pattern = re.compile(rf"part\s*[_-]?{part_id}\b|part{part_id}\b", re.IGNORECASE)
+    pattern = part_regex(part_id)
 
     matches = [
         path for path in all_tifs
-        if part_pattern.search(str(path))
+        if pattern.search(str(path))
     ]
 
     matches.sort(key=natural_sort_key)
@@ -125,12 +141,11 @@ def find_part_tifs(part_id):
 
 def find_surface_stl(part_id):
     all_stls = list(XCT_RAW_DIR.rglob("*.stl")) + list(XCT_RAW_DIR.rglob("*.STL"))
-
-    part_pattern = re.compile(rf"part\s*[_-]?{part_id}\b|part{part_id}\b", re.IGNORECASE)
+    pattern = part_regex(part_id)
 
     matches = [
         path for path in all_stls
-        if part_pattern.search(str(path)) and "surface" in path.name.lower()
+        if pattern.search(str(path)) and "surface" in path.name.lower()
     ]
 
     if matches:
@@ -140,7 +155,7 @@ def find_surface_stl(part_id):
     # Fallback: any STL for that part.
     matches = [
         path for path in all_stls
-        if part_pattern.search(str(path))
+        if pattern.search(str(path))
     ]
 
     if matches:
@@ -153,7 +168,7 @@ def find_surface_stl(part_id):
 def otsu_threshold(values):
     """
     Simple Otsu threshold implementation using numpy only.
-    values should be normalized 0-1.
+    values should be normalized 0 to 1.
     """
     values = values[np.isfinite(values)]
 
@@ -164,6 +179,7 @@ def otsu_threshold(values):
     hist = hist.astype(float)
 
     total = hist.sum()
+
     if total == 0:
         return 0.5
 
@@ -172,7 +188,11 @@ def otsu_threshold(values):
     weight_background = np.cumsum(hist)
     weight_foreground = total - weight_background
 
-    mean_background = np.cumsum(hist * bin_centers) / np.maximum(weight_background, 1e-12)
+    mean_background = (
+        np.cumsum(hist * bin_centers) /
+        np.maximum(weight_background, 1e-12)
+    )
+
     mean_foreground = (
         np.cumsum((hist * bin_centers)[::-1]) /
         np.maximum(np.cumsum(hist[::-1]), 1e-12)
@@ -201,11 +221,148 @@ def robust_normalize(image):
     return np.clip(normalized, 0, 1)
 
 
+def safe_number(value, fallback):
+    try:
+        number = float(value)
+
+        if np.isfinite(number):
+            return number
+
+        return fallback
+    except Exception:
+        return fallback
+
+
+# ============================================================
+# REGISTRATION CONFIG
+# ============================================================
+
+def load_xct_registration_config():
+    """
+    Loads the config that says how the XCT TIFF stack maps into the
+    shared part_local_mm coordinate system.
+
+    This makes the orientation fix permanent-ish:
+    you edit the config, not the Python/JS logic.
+    """
+    if not XCT_REGISTRATION_CONFIG.exists():
+        raise FileNotFoundError(
+            f"Missing XCT registration config: {XCT_REGISTRATION_CONFIG}\n\n"
+            "Create this file first:\n"
+            "C:\\Users\\rpn\\OneDrive - NIST\\dt_project\\data\\raw\\xct\\xct_registration_config.json"
+        )
+
+    with open(XCT_REGISTRATION_CONFIG, "r", encoding="utf-8") as file:
+        config = json.load(file)
+
+    required = [
+        "canonical_coordinate_system",
+        "part_dimensions_mm",
+        "xct_volume_mapping",
+        "viewer_mapping"
+    ]
+
+    for key in required:
+        if key not in config:
+            raise ValueError(f"xct_registration_config.json is missing: {key}")
+
+    validate_xct_registration_config(config)
+
+    return config
+
+
+def validate_xct_registration_config(config):
+    mapping = config["xct_volume_mapping"]
+
+    required_sources = {"tif_col", "tif_row", "tif_slice"}
+    required_targets = {"x_local", "y_local", "z_mm"}
+
+    actual_sources = set(mapping.keys())
+
+    if actual_sources != required_sources:
+        raise ValueError(
+            "xct_volume_mapping must contain exactly these keys: "
+            "tif_col, tif_row, tif_slice"
+        )
+
+    target_axes = []
+
+    for source_axis, rule in mapping.items():
+        if "to" not in rule:
+            raise ValueError(f"{source_axis} is missing the 'to' field.")
+
+        target_axes.append(rule["to"])
+
+    if set(target_axes) != required_targets:
+        raise ValueError(
+            "xct_volume_mapping must map to exactly these targets: "
+            "x_local, y_local, z_mm"
+        )
+
+
+def map_xct_voxel_to_part_local(col_norm, row_norm, slice_norm, config):
+    """
+    Converts normalized TIFF coordinates into the shared part_local_mm coordinate system.
+
+    Inputs:
+    - col_norm: image column, 0 to 1
+    - row_norm: image row, 0 to 1
+    - slice_norm: slice number, 0 to 1
+
+    Output:
+    - x_local, y_local, z_mm in millimeters
+    """
+    dimensions = config["part_dimensions_mm"]
+    mapping = config["xct_volume_mapping"]
+
+    length_x = safe_number(dimensions.get("length_x"), PART_LENGTH_X_MM)
+    width_y = safe_number(dimensions.get("width_y"), PART_WIDTH_Y_MM)
+    height_z = safe_number(dimensions.get("height_z"), PART_HEIGHT_Z_MM)
+
+    source_values = {
+        "tif_col": float(col_norm),
+        "tif_row": float(row_norm),
+        "tif_slice": float(slice_norm)
+    }
+
+    normalized_result = {
+        "x_local": None,
+        "y_local": None,
+        "z_mm": None
+    }
+
+    for source_axis, rule in mapping.items():
+        target_axis = rule["to"]
+        value = source_values[source_axis]
+
+        if rule.get("flip", False):
+            value = 1 - value
+
+        normalized_result[target_axis] = clamp01(value)
+
+    x_local = normalized_result["x_local"] * length_x
+    y_local = normalized_result["y_local"] * width_y
+    z_mm = normalized_result["z_mm"] * height_z
+
+    return {
+        "x_norm": normalized_result["x_local"],
+        "y_norm": normalized_result["y_local"],
+        "z_norm": normalized_result["z_mm"],
+        "x_local": x_local,
+        "y_local": y_local,
+        "z_mm": z_mm
+    }
+
+
+def clamp01(value):
+    return max(0.0, min(1.0, float(value)))
+
+
 # ============================================================
 # XCT PROCESSING
 # ============================================================
 
-def process_xct_tif_stack(part_id, tif_files):
+def process_xct_tif_stack(part_id, tif_files, registration_config):
     print(f"Processing Part {part_id}: {len(tif_files)} TIFF slices")
 
     point_rows = []
@@ -237,18 +394,29 @@ def process_xct_tif_stack(part_id, tif_files):
 
         material_pixels = int(material_mask.sum())
 
-        z_norm = (slice_index - 1) / max(total_slices - 1, 1)
-        z_mm = z_norm * PART_HEIGHT_Z_MM
-        estimated_layer = int(round(z_mm / LAYER_THICKNESS_MM)) + 1
+        slice_norm = (slice_index - 1) / max(total_slices - 1, 1)
+
+        # This is only a representative center-point location for the slice.
+        # If the config maps tif_row or tif_col to z_mm, then a single slice has
+        # many z-values. The point data is still correctly registered.
+        center_registered = map_xct_voxel_to_part_local(
+            col_norm=0.5,
+            row_norm=0.5,
+            slice_norm=slice_norm,
+            config=registration_config
+        )
+
+        representative_z_mm = center_registered["z_mm"]
+        representative_layer = int(round(representative_z_mm / LAYER_THICKNESS_MM)) + 1
 
         if material_pixels < MIN_MATERIAL_PIXELS:
             slice_rows.append({
                 "part_id": part_id,
                 "slice_index": slice_index,
                 "source_tif": tif_path.name,
-                "z_norm": z_norm,
-                "z_mm": z_mm,
-                "estimated_layer": estimated_layer,
+                "slice_norm": slice_norm,
+                "representative_z_mm": representative_z_mm,
+                "representative_layer": representative_layer,
                 "material_pixels": material_pixels,
                 "candidate_pixels": 0,
                 "candidate_fraction": 0,
@@ -261,11 +429,19 @@ def process_xct_tif_stack(part_id, tif_files):
         material_values = norm[material_mask]
 
         if MATERIAL_IS_BRIGHT:
-            low_density_threshold = np.percentile(material_values, LOW_DENSITY_PERCENTILE)
+            low_density_threshold = np.percentile(
+                material_values,
+                LOW_DENSITY_PERCENTILE
+            )
+
             candidate_mask = material_mask & (norm <= low_density_threshold)
             score = 1 - norm
         else:
-            high_density_threshold = np.percentile(material_values, 100 - LOW_DENSITY_PERCENTILE)
+            high_density_threshold = np.percentile(
+                material_values,
+                100 - LOW_DENSITY_PERCENTILE
+            )
+
             candidate_mask = material_mask & (norm >= high_density_threshold)
             score = norm
 
@@ -276,9 +452,9 @@ def process_xct_tif_stack(part_id, tif_files):
             "part_id": part_id,
             "slice_index": slice_index,
             "source_tif": tif_path.name,
-            "z_norm": z_norm,
-            "z_mm": z_mm,
-            "estimated_layer": estimated_layer,
+            "slice_norm": slice_norm,
+            "representative_z_mm": representative_z_mm,
+            "representative_layer": representative_layer,
             "material_pixels": material_pixels,
             "candidate_pixels": candidate_pixels,
             "candidate_fraction": candidate_fraction,
@@ -302,11 +478,21 @@ def process_xct_tif_stack(part_id, tif_files):
             row_px = int(rows[idx])
             col_px = int(cols[idx])
 
-            x_norm = col_px / max(width_px - 1, 1)
-            y_norm = 1 - (row_px / max(height_px - 1, 1))
+            col_norm = col_px / max(width_px - 1, 1)
+            row_norm = row_px / max(height_px - 1, 1)
 
-            x_local = x_norm * PART_LENGTH_X_MM
-            y_local = y_norm * PART_WIDTH_Y_MM
+            registered = map_xct_voxel_to_part_local(
+                col_norm=col_norm,
+                row_norm=row_norm,
+                slice_norm=slice_norm,
+                config=registration_config
+            )
+
+            x_local = registered["x_local"]
+            y_local = registered["y_local"]
+            z_mm = registered["z_mm"]
+
+            estimated_layer = int(round(z_mm / LAYER_THICKNESS_MM)) + 1
 
             defect_score = float(candidate_scores[idx])
             xct_signal = float(norm[row_px, col_px])
@@ -316,9 +502,9 @@ def process_xct_tif_stack(part_id, tif_files):
                 "slice_index": slice_index,
                 "source_tif": tif_path.name,
 
-                "x_norm": x_norm,
-                "y_norm": y_norm,
-                "z_norm": z_norm,
+                "x_norm": registered["x_norm"],
+                "y_norm": registered["y_norm"],
+                "z_norm": registered["z_norm"],
 
                 "x_local": x_local,
                 "y_local": y_local,
@@ -335,7 +521,15 @@ def process_xct_tif_stack(part_id, tif_files):
 
 def build_xct_part_summary(slice_summary):
     if slice_summary.empty:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=[
+            "part_id",
+            "slice_count",
+            "total_candidate_pixels",
+            "avg_candidate_fraction",
+            "max_candidate_fraction",
+            "avg_material_signal",
+            "avg_xct_signal"
+        ])
 
     return slice_summary.groupby("part_id").agg(
         slice_count=("slice_index", "count"),
@@ -376,7 +570,11 @@ def copy_xct_surface_stls(output_package):
     return copied
 
 
-def update_manifest(output_package, xct_summary, surface_files):
+# ============================================================
+# MANIFEST UPDATE
+# ============================================================
+
+def update_manifest(output_package, xct_summary, surface_files, registration_config):
     manifest_path = output_package / "manifest.json"
 
     if manifest_path.exists():
@@ -384,13 +582,26 @@ def update_manifest(output_package, xct_summary, surface_files):
     else:
         manifest = {}
 
-    xct_part_rows = xct_summary.to_dict(orient="records") if not xct_summary.empty else []
+    xct_part_rows = (
+        xct_summary.to_dict(orient="records")
+        if not xct_summary.empty
+        else []
+    )
+
+    # Top-level shared coordinate metadata.
+    manifest["canonical_coordinate_system"] = registration_config[
+        "canonical_coordinate_system"
+    ]
+
+    manifest["part_dimensions_mm"] = registration_config["part_dimensions_mm"]
+    manifest["viewer_mapping"] = registration_config["viewer_mapping"]
 
     manifest["xct"] = {
         "available": True,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
 
         "data_type": "post-process XCT inspection",
+
         "input_data": {
             "tif_slices_per_part": "Expected approximately 440 TIFF slices per part.",
             "surface_stl_per_part": "One surface_cleaned STL per part."
@@ -403,14 +614,30 @@ def update_manifest(output_package, xct_summary, surface_files):
             "surface_stls_folder": "xct_surfaces/"
         },
 
+        "registration": {
+            "canonical_coordinate_system": registration_config[
+                "canonical_coordinate_system"
+            ],
+            "xct_volume_mapping": registration_config["xct_volume_mapping"],
+            "viewer_mapping": registration_config["viewer_mapping"],
+            "registration_notes": registration_config.get(
+                "registration_notes",
+                {}
+            )
+        },
+
         "coordinate_system": {
-            "current_assumption": "XCT TIFF stack is mapped into normalized part-local coordinates.",
-            "x_local": "image column mapped to part length",
-            "y_local": "image row mapped to part width",
-            "z_mm": "slice index mapped to part height",
+            "current_assumption": (
+                "XCT TIFF stack is converted into the shared part_local_mm "
+                "coordinate system using xct_registration_config.json."
+            ),
+            "x_local": "part length direction in millimeters",
+            "y_local": "part width/depth direction in millimeters",
+            "z_mm": "build height direction in millimeters",
             "caution": (
-                "This is a first-pass registration. For rigorous alignment, use datum features, "
-                "fiducial marks, or feature-based registration between XCT surface STL and CAD/STL."
+                "This is a first-pass registration. For rigorous alignment, use "
+                "datum features, fiducial marks, or feature-based registration "
+                "between XCT surface STL and CAD/STL."
             )
         },
 
@@ -443,8 +670,17 @@ def main():
     if not XCT_RAW_DIR.exists():
         raise FileNotFoundError(f"XCT raw folder was not found: {XCT_RAW_DIR}")
 
+    registration_config = load_xct_registration_config()
+
+    print("Loaded XCT registration config:")
+    print(json.dumps(registration_config, indent=2))
+    print()
+
     base_package = find_latest_dt_package()
-    output_package = make_unique_output_folder(VIEWER_TEST_DIR, OUTPUT_PACKAGE_NAME)
+    output_package = make_unique_output_folder(
+        VIEWER_TEST_DIR,
+        OUTPUT_PACKAGE_NAME
+    )
 
     copy_base_package(base_package, output_package)
 
@@ -458,7 +694,11 @@ def main():
             print(f"WARNING: No TIFF files found for Part {part_id}.")
             continue
 
-        point_rows, slice_rows = process_xct_tif_stack(part_id, tif_files)
+        point_rows, slice_rows = process_xct_tif_stack(
+            part_id=part_id,
+            tif_files=tif_files,
+            registration_config=registration_config
+        )
 
         all_point_rows.extend(point_rows)
         all_slice_rows.extend(slice_rows)
@@ -469,18 +709,27 @@ def main():
 
     processed_dir = output_package / "processed"
 
-    point_df.to_csv(processed_dir / "xct_candidate_points.csv", index=False)
-    slice_df.to_csv(processed_dir / "xct_slice_summary.csv", index=False)
-    part_df.to_csv(processed_dir / "xct_part_summary.csv", index=False)
+    point_output = processed_dir / "xct_candidate_points.csv"
+    slice_output = processed_dir / "xct_slice_summary.csv"
+    part_output = processed_dir / "xct_part_summary.csv"
+
+    point_df.to_csv(point_output, index=False)
+    slice_df.to_csv(slice_output, index=False)
+    part_df.to_csv(part_output, index=False)
 
     surface_files = copy_xct_surface_stls(output_package)
 
-    update_manifest(output_package, part_df, surface_files)
+    update_manifest(
+        output_package=output_package,
+        xct_summary=part_df,
+        surface_files=surface_files,
+        registration_config=registration_config
+    )
 
     print()
     print("DONE")
     print("=" * 80)
-    print(f"New XCT package created at:")
+    print("New XCT package created at:")
     print(output_package)
     print()
     print("Files added:")
@@ -488,7 +737,7 @@ def main():
     print("- processed/xct_slice_summary.csv")
     print("- processed/xct_part_summary.csv")
     print("- xct_surfaces/*.stl")
-    print("- manifest.json updated")
+    print("- manifest.json updated with XCT registration metadata")
     print()
     print(f"XCT candidate points: {len(point_df):,}")
     print(f"XCT slice summary rows: {len(slice_df):,}")

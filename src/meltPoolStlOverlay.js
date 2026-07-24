@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { state } from './state.js';
+import { loadDTRegistration, mapPartLocalToViewer } from './coordinateMapper.js';
 
 let allRows = [];
 let overlayObject = null;
@@ -13,6 +14,7 @@ const PART_HEIGHT_Z_MM = 5; // 250 layers × 0.02 mm
 const MAX_POINTS_TO_RENDER = 100000;
 
 const overlayState = {
+  viewer: null,
   currentPart: 1,
 
   startLayer: 1,
@@ -20,6 +22,7 @@ const overlayState = {
 
   pointSize: 1,
   colorBy: 'heatmapValue',
+  registration: null,
 
   modelVisible: true,
 
@@ -68,6 +71,7 @@ async function loadAlignmentFromManifest(files) {
 export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
   await loadAlignmentFromManifest(files);
   modelRoot = findModelRoot(viewer);
+  overlayState.registration = await loadDTRegistration(files);
 
   if (!modelRoot) {
     updateStatus('STL model was not found in the Three.js scene.');
@@ -422,6 +426,31 @@ function renderStlMeltPoolOverlay(viewer) {
   updateReadout(rowsToShow, originalCount, rowsToShow.length);
 }
 
+function setMeltPoolOverlayVisibility() {
+  if (!overlayState.viewer) return;
+
+  const visible = overlayState.overlayEnabled;
+
+  overlayState.viewer.scene.traverse(object => {
+    const name = String(object.name || '').toLowerCase();
+
+    if (
+      name.includes('melt') ||
+      name.includes('melt-pool') ||
+      name.includes('melt pool') ||
+      name.includes('stl overlay')
+    ) {
+      object.visible = visible;
+    }
+  });
+
+  const status = document.getElementById('stlOverlayStatus');
+
+  if (status && !visible) {
+    status.textContent = 'Melt-pool overlay is hidden.';
+  }
+}
+
 function filterRowsForDisplay() {
   return allRows.filter(row => {
     if (row.partId !== overlayState.currentPart) return false;
@@ -447,32 +476,14 @@ function downsampleRows(rows, maxPoints) {
 }
 
 function mapLocalPartPointToStl(row) {
-  if (!modelBox) return new THREE.Vector3(0, 0, 0);
-
-  const size = new THREE.Vector3();
-  modelBox.getSize(size);
-
-  // Convert AM data coordinates into normalized 0–1 values.
-  const dataX = clamp01(row.xLocal / PART_LENGTH_X_MM);
-  const dataY = clamp01(row.yLocal / PART_WIDTH_Y_MM);
-  const dataZ = clamp01(row.zMm / PART_HEIGHT_Z_MM);
-
-  // Default mapping:
-  // AM x_local goes to STL X
-  // AM z_mm goes to STL vertical Y
-  // AM y_local goes to STL depth Z
-  let point = {
-    x: dataX,
-    y: dataZ,
-    z: dataY
-  };
-
-  point = apply3DCoordinateAlignment(point);
-
-  return new THREE.Vector3(
-    modelBox.min.x + point.x * size.x,
-    modelBox.min.y + point.y * size.y,
-    modelBox.min.z + point.z * size.z
+  return mapPartLocalToViewer(
+    {
+      xLocal: row.xLocal,
+      yLocal: row.yLocal,
+      zMm: row.zMm
+    },
+    modelBox,
+    overlayState.registration
   );
 }
 
