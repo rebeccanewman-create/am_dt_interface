@@ -50,7 +50,9 @@ export async function setupXYPTOverlayFromFolder(viewer, files) {
     return;
   }
 
-  const parsedRows = parseDelimitedXYPT(await xyptFile.text())
+  const xyptText = await readXYPTTextFile(xyptFile);
+  const parsedFile = parseDelimitedXYPT(xyptText);
+  const parsedRows = parsedFile.rows
     .map((row, rowIndex) => cleanXYPTrow(row, rowIndex))
     .filter(row =>
       Number.isFinite(row.partId) &&
@@ -80,7 +82,21 @@ export async function setupXYPTOverlayFromFolder(viewer, files) {
 
   if (!parsedRows.length || !availableParts.length || !availableLayers.length) {
     configureControls(viewer, false);
-    updateStatus('The XYPT file was found, but no valid rows were parsed.');
+    const detectedColumns = parsedFile.headers.length
+      ? parsedFile.headers.join(', ')
+      : 'none';
+    updateStatus(
+      'The XYPT file was found, but no valid rows were parsed. ' +
+      `Detected columns: ${detectedColumns}.`
+    );
+    console.warn('XYPT parse diagnostics:', {
+      fileName: xyptFile.name,
+      encoding: parsedFile.encoding,
+      delimiter: parsedFile.delimiter,
+      headers: parsedFile.headers,
+      sourceRowCount: parsedFile.rows.length,
+      firstParsedRow: parsedFile.rows[0] || null
+    });
     updateReadout(null, 0);
     return;
   }
@@ -599,18 +615,63 @@ function updateReadout(rows, pathSegmentCount) {
   `;
 }
 
-function parseDelimitedXYPT(text) {
+async function readXYPTTextFile(file) {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let encoding = 'utf-8';
+
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    encoding = 'utf-16le';
+  } else if (
+    bytes.length >= 2 &&
+    bytes[0] === 0xfe &&
+    bytes[1] === 0xff
+  ) {
+    encoding = 'utf-16be';
+  } else {
+    const sampleLength = Math.min(bytes.length, 4096);
+    let evenNulls = 0;
+    let oddNulls = 0;
+
+    for (let index = 0; index < sampleLength; index += 1) {
+      if (bytes[index] !== 0) continue;
+      if (index % 2 === 0) evenNulls += 1;
+      else oddNulls += 1;
+    }
+
+    const nullRatio = (evenNulls + oddNulls) / Math.max(sampleLength, 1);
+
+    if (nullRatio > 0.10) {
+      encoding = oddNulls >= evenNulls ? 'utf-16le' : 'utf-16be';
+    }
+  }
+
+  return {
+    text: new TextDecoder(encoding).decode(bytes),
+    encoding
+  };
+}
+
+function parseDelimitedXYPT(decodedFile) {
+  const text = decodedFile.text;
   const lines = text
-    .split(/\r?\n/)
+    .split(/\r\n|\n|\r/)
     .filter(line => line.trim().length > 0);
 
-  if (lines.length < 2) return [];
+  if (lines.length < 2) {
+    return {
+      rows: [],
+      headers: [],
+      delimiter: 'unknown',
+      encoding: decodedFile.encoding
+    };
+  }
 
   const delimiter = detectDelimiter(lines[0]);
   const headers = splitDelimitedLine(lines[0], delimiter)
     .map(normalizeHeader);
 
-  return lines.slice(1).map(line => {
+  const rows = lines.slice(1).map(line => {
     const cells = splitDelimitedLine(line, delimiter);
     const row = {};
 
@@ -620,6 +681,13 @@ function parseDelimitedXYPT(text) {
 
     return row;
   });
+
+  return {
+    rows,
+    headers,
+    delimiter: delimiter === '\t' ? 'tab' : delimiter,
+    encoding: decodedFile.encoding
+  };
 }
 
 function detectDelimiter(headerLine) {
@@ -668,6 +736,7 @@ function splitDelimitedLine(line, delimiter) {
 function normalizeHeader(value) {
   return String(value ?? '')
     .replace(/^\uFEFF/, '')
+    .replace(/\u0000/g, '')
     .trim()
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
