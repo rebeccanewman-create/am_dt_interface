@@ -1,10 +1,10 @@
 import { ModelViewer } from './viewer.js';
 import { state } from './state.js';
-import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js';
+import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js?v=6';
 import { setupPartComparisonFromFolder } from './partComparison.js';
 import { setupDTQueryFromFolder } from './dtQuery.js';
-import { setupXCTOverlayFromFolder } from './xctOverlay.js';
-import { setupXYPTOverlayFromFolder } from './xyptOverlay.js?v=2';
+import { setupXCTOverlayFromFolder } from './xctOverlay.js?v=6';
+import { setupXYPTOverlayFromFolder } from './xyptOverlay.js?v=6';
 
 document.addEventListener('DOMContentLoaded', () => {
   const viewerElement = document.getElementById('viewerContainer');

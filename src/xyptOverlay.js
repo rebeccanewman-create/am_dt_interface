@@ -16,9 +16,9 @@ const xyptState = {
   viewer: null,
   registration: null,
   enabled: true,
-  showPoints: true,
-  showPath: true,
-  showThroughModel: true,
+  showPoints: false,
+  showPath: false,
+  showThroughModel: false,
   currentPart: 1,
   currentLayer: 1,
   pointSize: 2,
@@ -91,6 +91,8 @@ export async function setupXYPTOverlayFromFolder(viewer, files) {
     );
     console.warn('XYPT parse diagnostics:', {
       fileName: xyptFile.name,
+      relativePath: xyptFile.webkitRelativePath || xyptFile.name,
+      fileSizeBytes: xyptFile.size,
       encoding: parsedFile.encoding,
       delimiter: parsedFile.delimiter,
       headers: parsedFile.headers,
@@ -104,8 +106,9 @@ export async function setupXYPTOverlayFromFolder(viewer, files) {
   xyptState.currentPart = availableParts[0];
   xyptState.currentLayer = availableLayers[availableLayers.length - 1];
   xyptState.enabled = true;
-  xyptState.showPoints = true;
-  xyptState.showPath = true;
+  xyptState.showPoints = false;
+  xyptState.showPath = false;
+  xyptState.showThroughModel = false;
 
   configureControls(viewer, true);
   renderXYPTOverlays();
@@ -117,19 +120,54 @@ export async function setupXYPTOverlayFromFolder(viewer, files) {
 }
 
 function findXYPTFile(files) {
-  const registered = files.find(file =>
-    file.name.toLowerCase() === 'xypt_points_master_registered.csv'
+  const registered = rankXYPTCandidates(
+    files.filter(file =>
+      file.name.toLowerCase() === 'xypt_points_master_registered.csv'
+    )
   );
 
-  if (registered) return registered;
+  if (registered.length) return registered[0];
 
-  return files.find(file => {
+  const fallback = files.filter(file => {
     const name = file.name.toLowerCase();
     return (
       name === 'xypt_points_master.csv' ||
       name.includes('xypt_points_master')
     );
-  }) || null;
+  });
+
+  return rankXYPTCandidates(fallback)[0] || null;
+}
+
+function rankXYPTCandidates(files) {
+  return [...files].sort((left, right) => {
+    const leftPath = (
+      left.webkitRelativePath ||
+      left.name ||
+      ''
+    ).toLowerCase().replace(/\\/g, '/');
+    const rightPath = (
+      right.webkitRelativePath ||
+      right.name ||
+      ''
+    ).toLowerCase().replace(/\\/g, '/');
+
+    const leftNonempty = Number(left.size) > 0 ? 1 : 0;
+    const rightNonempty = Number(right.size) > 0 ? 1 : 0;
+
+    if (leftNonempty !== rightNonempty) {
+      return rightNonempty - leftNonempty;
+    }
+
+    const leftProcessed = leftPath.includes('/processed/') ? 1 : 0;
+    const rightProcessed = rightPath.includes('/processed/') ? 1 : 0;
+
+    if (leftProcessed !== rightProcessed) {
+      return rightProcessed - leftProcessed;
+    }
+
+    return Number(right.size || 0) - Number(left.size || 0);
+  });
 }
 
 function findModelRoot(viewer) {
@@ -194,18 +232,15 @@ function configureControls(viewer, enabled) {
   const maxLayer = availableLayers[availableLayers.length - 1];
 
   if (masterToggle) {
-    masterToggle.textContent = 'Hide XYPT overlays';
-    masterToggle.onclick = () => {
-      xyptState.enabled = !xyptState.enabled;
-      masterToggle.textContent = xyptState.enabled
-        ? 'Hide XYPT overlays'
-        : 'Show XYPT overlays';
+    masterToggle.checked = true;
+    masterToggle.onchange = () => {
+      xyptState.enabled = masterToggle.checked;
       renderXYPTOverlays();
     };
   }
 
   if (pointsToggle) {
-    pointsToggle.checked = true;
+    pointsToggle.checked = xyptState.showPoints;
     pointsToggle.onchange = () => {
       xyptState.showPoints = pointsToggle.checked;
       renderXYPTOverlays();
@@ -213,7 +248,7 @@ function configureControls(viewer, enabled) {
   }
 
   if (pathToggle) {
-    pathToggle.checked = true;
+    pathToggle.checked = xyptState.showPath;
     pathToggle.onchange = () => {
       xyptState.showPath = pathToggle.checked;
       renderXYPTOverlays();
@@ -221,7 +256,7 @@ function configureControls(viewer, enabled) {
   }
 
   if (throughToggle) {
-    throughToggle.checked = true;
+    throughToggle.checked = xyptState.showThroughModel;
     throughToggle.onchange = () => {
       xyptState.showThroughModel = throughToggle.checked;
       renderXYPTOverlays();

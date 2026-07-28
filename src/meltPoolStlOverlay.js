@@ -19,7 +19,7 @@ const overlayState = {
   colorBy: 'heatmapValue',
   registration: null,
 
-  modelVisible: true,
+  modelVisible: false,
   overlayEnabled: true
 };
 
@@ -33,9 +33,10 @@ export async function setupMeltPoolStlOverlayFromFolder(viewer, files) {
     return;
   }
 
-  // Make sure the STL is restored to normal when this loads.
+  // Restore the material, but begin with CAD hidden. The XCT surface is the
+  // default geometric reference in the compact overlay manager.
   restoreModelMaterial();
-  setModelVisibility(true);
+  setModelVisibility(false);
 
   const masterFile = findMasterMeltPoolFile(files);
 
@@ -246,8 +247,9 @@ function configureControls(viewer) {
   }
 
   if (modelVisibleToggle) {
-    modelVisibleToggle.checked = true;
-    overlayState.modelVisible = true;
+    modelVisibleToggle.checked = false;
+    overlayState.modelVisible = false;
+    setModelVisibility(false);
 
     modelVisibleToggle.addEventListener('change', () => {
       overlayState.modelVisible = modelVisibleToggle.checked;
@@ -258,13 +260,10 @@ function configureControls(viewer) {
 
   if (overlayToggle) {
     overlayState.overlayEnabled = true;
-    overlayToggle.textContent = 'Hide melt-pool overlay';
+    overlayToggle.checked = true;
 
-    overlayToggle.onclick = () => {
-      overlayState.overlayEnabled = !overlayState.overlayEnabled;
-      overlayToggle.textContent = overlayState.overlayEnabled
-        ? 'Hide melt-pool overlay'
-        : 'Show melt-pool overlay';
+    overlayToggle.onchange = () => {
+      overlayState.overlayEnabled = overlayToggle.checked;
       renderStlMeltPoolOverlay(viewer);
     };
   }
