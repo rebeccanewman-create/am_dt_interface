@@ -6,7 +6,7 @@ The script is intentionally non-destructive:
 1. It reads one XYPT CSV per layer from PROJECT_ROOT/data/raw/xypt.
 2. It keeps trigger-ordered XYPT points (trigger == 2 by default).
 3. It assigns each point to one of the four Overhang Part X4 footprints.
-4. It uniformly samples 250 ordered points per part by default.
+4. It uniformly samples 1000 ordered points per part by default.
 5. It converts machine XY to part-local millimetres.
 6. It applies the existing authoritative per-part melt-pool-to-XCT matrix from
    the registered package manifest/report.
@@ -93,16 +93,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--expected-points-per-layer",
         type=int,
-        default=1000,
+        default=4000,
         help="Used for validation warnings only.",
     )
     parser.add_argument(
         "--points-per-part",
         type=int,
-        default=250,
+        default=1000,
         help=(
             "Uniformly retain this many ordered points for each part and "
-            "layer. Use 0 to keep every assigned point. Default: 250."
+            "layer. Use 0 to keep every assigned point. Default: 1000."
         ),
     )
     parser.add_argument(
@@ -305,7 +305,19 @@ def build_layer_records(
             record["layer_point_index"] = int(point_index)
             record["part_point_index"] = int(point_index)
             record["path_segment_id"] = 0
-            record["connect_from_previous"] = point_index > 0
+            
+            # Smart connection logic: Only connect if this point is 
+            # immediately adjacent to the previous point in the original CSV
+            if point_index > 0:
+                prev_record = part_records[point_index - 1]
+                are_consecutive = (
+                    record["source_layer_point_index"] == 
+                    prev_record["source_layer_point_index"] + 1
+                )
+                record["connect_from_previous"] = are_consecutive
+            else:
+                record["connect_from_previous"] = False
+                
             records.append(record)
 
     return records, unassigned, available_by_part
@@ -426,7 +438,8 @@ def update_manifest(
         "point_file": "processed/xypt_points_master_registered.csv",
         "path_definition": (
             "Connect consecutive retained XYPT rows only when they belong "
-            "to the same part and layer."
+            "to the same part and layer, and only when their source index "
+            "indicates they were fired consecutively."
         ),
         "selection_method": report["selection"],
         "layer_range": [
@@ -557,7 +570,8 @@ def main() -> None:
         "points_per_part_per_layer": int(args.points_per_part),
         "path_rule": (
             "Connect to immediately previous retained XYPT row only when "
-            "both rows are assigned to the same part and layer."
+            "both rows are assigned to the same part and layer, and only "
+            "when their source index indicates they were fired consecutively."
         ),
         "layer_start": int(args.layer_start),
         "layer_end": int(args.layer_end),

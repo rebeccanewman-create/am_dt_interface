@@ -775,53 +775,90 @@
       <section class="panel">
 
 
-  <h2>Ask the Digital Twin</h2>
+  <div class="dt-query-heading">
+    <div>
+      <h2>Ask the Digital Twin</h2>
+      <p class="hint">
+        Ask about the build, parts, layers, data relationships,
+        registration, or general AM concepts.
+      </p>
+    </div>
+  </div>
 
-  <p class="hint">
-    Ask simple questions using the structured DT package files.
-  </p>
+  <div id="dtBackendStatus" class="dt-backend-status is-checking">
+    Checking AI backend…
+  </div>
 
   <label for="dtQuestionInput">
     <strong>Question</strong>
   </label>
-  <input
+  <textarea
     id="dtQuestionInput"
-    type="text"
-    placeholder="Example: Which part had the highest spread?"
-  />
+    rows="4"
+    placeholder="Example: Compare melt-pool intensity with XCT candidate score by layer for Part 1."
+  ></textarea>
 
-  <button id="dtAskButton" type="button">
-    Ask DT
-  </button>
-
-  <div class="suggestion-grid">
-    <button class="dt-suggestion" type="button" data-question="Is the DT package complete?">
-      Package status
+  <div class="dt-query-actions">
+    <button id="dtAskButton" class="primary-btn" type="button">
+      Ask DT
     </button>
-
-    <button class="dt-suggestion" type="button" data-question="Which part had the highest average intensity?">
-      Highest intensity
+    <button id="dtClearButton" type="button">
+      New conversation
     </button>
-
-    <button class="dt-suggestion" type="button" data-question="Which part had the highest average spread?">
-      Highest spread
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="What are the top layers for Part 1?">
-      Top layers
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="Summarize Part 3.">
-      Summarize part
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="What does intensity mean?">
-      Explain intensity
+    <button id="dtApplyViewerAction" type="button" hidden>
+      Show result in viewer
     </button>
   </div>
 
-  <div id="dtAnswerOutput" class="query-output">
-    Upload a DT package to ask questions.
+  <div class="suggestion-grid">
+    <button class="dt-suggestion" type="button"
+      data-question="What data and validation evidence are available in this digital twin package?">
+      Package evidence
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Compare the four parts by average melt-pool intensity and spread.">
+      Compare parts
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Which five layers of Part 1 have the highest average melt-pool heatmap value?">
+      Rank layers
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Summarize every available signal for Part 3, including limitations.">
+      Summarize part
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="How was the melt-pool data registered to the XCT datum frame, and what does display eligible mean?">
+      Registration
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Is there a layer-level relationship between melt-pool intensity and XCT candidate score for Part 1?">
+      Cross-data relationship
+    </button>
+  </div>
+
+  <details class="dt-connection-settings">
+    <summary>Private AI connection</summary>
+    <p class="hint">
+      This URL is not a secret. The NIST API key stays in the Python backend.
+    </p>
+    <label for="dtApiUrlInput"><strong>Backend URL</strong></label>
+    <input
+      id="dtApiUrlInput"
+      type="url"
+      value="http://127.0.0.1:8001"
+      spellcheck="false"
+    />
+    <button id="dtConnectButton" type="button">Connect</button>
+  </details>
+
+  <div id="dtAnswerOutput" class="query-output dt-answer-output">
+    Upload a DT package and start the private query backend.
   </div>
 </section>
 
