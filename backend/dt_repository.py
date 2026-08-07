@@ -45,6 +45,10 @@ DATASET_PATTERNS = {
         "processed/xct_slice_summary.csv",
         "**/xct_slice_summary.csv",
     ],
+    "cross_modal": [
+        "processed/cross_modal_region_summary.csv",
+        "**/cross_modal_region_summary.csv",
+    ],
 }
 
 
@@ -56,6 +60,7 @@ MANIFEST_FILE_KEYS = {
     "xypt": ["xypt_points_registered"],
     "part_summary": ["part_summary"],
     "layer_summary": ["layer_summary"],
+    "cross_modal": ["cross_modal_region_summary"],
 }
 
 
@@ -105,6 +110,17 @@ METRIC_ALIASES = {
         "candidate_fraction": ["avg_candidate_fraction", "max_candidate_fraction"],
         "candidate_pixels": ["total_candidate_pixels"],
         "signal": ["avg_xct_signal", "avg_material_signal"],
+    },
+    "cross_modal": {
+        "intensity": ["melt_pool_mean_intensity", "melt_pool_max_intensity"],
+        "spread": ["melt_pool_mean_spreading", "melt_pool_max_spreading"],
+        "heatmap": ["melt_pool_mean_heatmap", "melt_pool_max_heatmap"],
+        "power": ["xypt_mean_power_w", "melt_pool_mean_power_w"],
+        "score": ["xct_mean_candidate_score", "xct_max_candidate_score"],
+        "xct_candidates": ["xct_point_count"],
+        "melt_pool_points": ["melt_pool_point_count"],
+        "xypt_points": ["xypt_point_count"],
+        "modalities": ["modality_count"],
     },
 }
 
@@ -330,6 +346,184 @@ class DTRepository:
 
         return self._dataframes[dataset]
 
+    def dataset_columns(self, dataset: str) -> list[str]:
+        """Return a CSV schema without loading the complete dataset."""
+        if dataset not in self.dataset_paths:
+            raise ValueError(
+                f"Dataset '{dataset}' is unavailable. Available datasets: "
+                f"{', '.join(self.available_datasets()) or 'none'}."
+            )
+        frame = pd.read_csv(
+            self.dataset_paths[dataset],
+            nrows=0,
+            low_memory=False,
+        )
+        return [str(column).strip() for column in frame.columns]
+
+    def dataset_row_count(self, dataset: str) -> int:
+        """Count CSV records without retaining the complete table."""
+        if dataset in self._dataframes:
+            return len(self._dataframes[dataset])
+
+        columns = self.dataset_columns(dataset)
+        count = 0
+        for chunk in pd.read_csv(
+            self.dataset_paths[dataset],
+            usecols=[columns[0]] if columns else None,
+            chunksize=100_000,
+            low_memory=False,
+        ):
+            count += len(chunk)
+        return count
+
+    def _iter_dataset_chunks(
+        self,
+        dataset: str,
+        chunksize: int = 100_000,
+    ):
+        """Yield data with stable one-based CSV data-row numbers."""
+        if dataset not in self.dataset_paths:
+            raise ValueError(
+                f"Dataset '{dataset}' is unavailable. Available datasets: "
+                f"{', '.join(self.available_datasets()) or 'none'}."
+            )
+
+        if dataset in self._dataframes:
+            frame = self._dataframes[dataset].copy()
+            frame["_dataset_row_number"] = np.arange(1, len(frame) + 1)
+            yield frame
+            return
+
+        row_offset = 0
+        for chunk in pd.read_csv(
+            self.dataset_paths[dataset],
+            chunksize=chunksize,
+            low_memory=False,
+        ):
+            chunk.columns = [
+                str(column).strip()
+                for column in chunk.columns
+            ]
+            chunk["_dataset_row_number"] = np.arange(
+                row_offset + 1,
+                row_offset + len(chunk) + 1,
+            )
+            row_offset += len(chunk)
+            yield chunk
+
+    @staticmethod
+    def _boolean_series(series: pd.Series) -> pd.Series:
+        return (
+            series.astype(str)
+            .str.strip()
+            .str.lower()
+            .isin({"true", "1", "yes", "y", "on"})
+        )
+
+    @staticmethod
+    def _apply_query_filters(
+        frame: pd.DataFrame,
+        filters: list[dict[str, Any]] | None,
+    ) -> pd.DataFrame:
+        filtered = frame
+
+        for item in filters or []:
+            if not isinstance(item, dict):
+                raise ValueError("Each filter must be an object.")
+
+            column = str(item.get("column", "")).strip()
+            operator = str(item.get("operator", "eq")).strip().lower()
+            value = item.get("value")
+
+            if not column:
+                raise ValueError("Every filter requires a column.")
+            if column not in filtered.columns:
+                raise ValueError(
+                    f"Filter column '{column}' is unavailable. "
+                    f"Columns: {', '.join(map(str, filtered.columns))}."
+                )
+
+            series = filtered[column]
+
+            if operator == "contains":
+                mask = (
+                    series.astype(str)
+                    .str.contains(
+                        str(value),
+                        case=False,
+                        regex=False,
+                        na=False,
+                    )
+                )
+            elif operator in {"in", "not_in"}:
+                values = value if isinstance(value, list) else [value]
+                numeric_values = pd.to_numeric(
+                    pd.Series(values),
+                    errors="coerce",
+                )
+                numeric_series = pd.to_numeric(series, errors="coerce")
+                if numeric_values.notna().all():
+                    mask = numeric_series.isin(numeric_values.tolist())
+                else:
+                    normalized = {
+                        str(item_value).strip().lower()
+                        for item_value in values
+                    }
+                    mask = (
+                        series.astype(str)
+                        .str.strip()
+                        .str.lower()
+                        .isin(normalized)
+                    )
+                if operator == "not_in":
+                    mask = ~mask
+            elif isinstance(value, bool):
+                boolean = DTRepository._boolean_series(series)
+                mask = boolean == value
+                if operator == "ne":
+                    mask = ~mask
+            elif operator in {"gt", "gte", "lt", "lte"}:
+                try:
+                    target = float(value)
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"Filter {operator} requires a numeric value."
+                    ) from error
+                numeric = pd.to_numeric(series, errors="coerce")
+                comparisons = {
+                    "gt": numeric > target,
+                    "gte": numeric >= target,
+                    "lt": numeric < target,
+                    "lte": numeric <= target,
+                }
+                mask = comparisons[operator]
+            elif operator in {"eq", "ne"}:
+                numeric_target = pd.to_numeric(
+                    pd.Series([value]),
+                    errors="coerce",
+                ).iloc[0]
+                numeric_series = pd.to_numeric(series, errors="coerce")
+                if pd.notna(numeric_target):
+                    mask = numeric_series == float(numeric_target)
+                else:
+                    mask = (
+                        series.astype(str)
+                        .str.strip()
+                        .str.lower()
+                        == str(value).strip().lower()
+                    )
+                if operator == "ne":
+                    mask = ~mask
+            else:
+                raise ValueError(
+                    "Filter operator must be eq, ne, gt, gte, lt, lte, "
+                    "contains, in, or not_in."
+                )
+
+            filtered = filtered[mask.fillna(False)]
+
+        return filtered
+
     def _evidence(
         self,
         dataset: str | None,
@@ -385,9 +579,8 @@ class DTRepository:
         for dataset in self.available_datasets():
             path = self.dataset_paths[dataset]
             try:
-                frame = self.load_dataset(dataset)
-                row_count = len(frame)
-                columns = list(frame.columns)
+                row_count = self.dataset_row_count(dataset)
+                columns = self.dataset_columns(dataset)
             except Exception as error:  # pragma: no cover - defensive
                 row_count = None
                 columns = []
@@ -451,37 +644,540 @@ class DTRepository:
         )
 
     def get_data_source_info(self, dataset: str) -> dict[str, Any]:
-        frame = self.load_dataset(dataset)
         path = self.dataset_paths[dataset]
-        numeric_columns = [
-            column
-            for column in frame.columns
-            if pd.api.types.is_numeric_dtype(frame[column])
+        columns = self.dataset_columns(dataset)
+        sample = pd.read_csv(path, nrows=5, low_memory=False)
+        sample.columns = [
+            str(column).strip()
+            for column in sample.columns
         ]
+        numeric_columns = []
+        for column in columns:
+            values = pd.to_numeric(sample[column], errors="coerce")
+            if len(sample) and values.notna().all():
+                numeric_columns.append(column)
 
-        sample = frame.head(3).replace({np.nan: None}).to_dict(
+        row_count = self.dataset_row_count(dataset)
+        sample_rows = sample.replace({np.nan: None}).to_dict(
             orient="records"
         )
 
         return self._result(
             tool="get_data_source_info",
             summary=(
-                f"{dataset} contains {len(frame):,} rows and "
-                f"{len(frame.columns)} columns."
+                f"{dataset} contains {row_count:,} rows and "
+                f"{len(columns)} columns."
             ),
             data={
                 "dataset": dataset,
                 "path": str(path.relative_to(self.package_dir)),
-                "rows": len(frame),
-                "columns": list(frame.columns),
+                "rows": row_count,
+                "columns": columns,
                 "numeric_columns": numeric_columns,
-                "sample_rows": sample,
+                "sample_rows": sample_rows,
             },
             evidence=self._evidence(
                 dataset,
-                "Dataset schema and first three rows.",
-                min(3, len(frame)),
+                "Dataset schema and first five rows.",
+                min(5, row_count),
             ),
+        )
+
+    def query_dataset_rows(
+        self,
+        dataset: str,
+        row_number: int | None = None,
+        filters: list[dict[str, Any]] | None = None,
+        columns: list[str] | None = None,
+        sort_by: str | None = None,
+        order: str = "asc",
+        offset: int = 0,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Return actual CSV records instead of an aggregate summary."""
+        available_columns = self.dataset_columns(dataset)
+        selected_columns = [
+            str(column).strip()
+            for column in (columns or available_columns)
+        ]
+        missing = [
+            column
+            for column in selected_columns
+            if column not in available_columns
+        ]
+        if missing:
+            raise ValueError(
+                f"Requested columns are unavailable in {dataset}: "
+                f"{', '.join(missing)}. Available columns: "
+                f"{', '.join(available_columns)}."
+            )
+
+        if sort_by and sort_by not in available_columns:
+            raise ValueError(
+                f"Sort column '{sort_by}' is unavailable in {dataset}."
+            )
+        if row_number is not None and int(row_number) < 1:
+            raise ValueError("row_number is one-based and must be at least 1.")
+
+        safe_limit = max(1, min(int(limit), 500))
+        safe_offset = max(0, int(offset))
+        needed = safe_offset + safe_limit + 1
+        candidates: list[pd.DataFrame] = []
+        matching_rows_seen = 0
+        rows_scanned = 0
+
+        effective_filters = list(filters or [])
+        if row_number is not None:
+            effective_filters.append(
+                {
+                    "column": "_dataset_row_number",
+                    "operator": "eq",
+                    "value": int(row_number),
+                }
+            )
+
+        for chunk in self._iter_dataset_chunks(dataset):
+            rows_scanned += len(chunk)
+            filtered = self._apply_query_filters(
+                chunk,
+                effective_filters,
+            )
+            if filtered.empty:
+                continue
+
+            matching_rows_seen += len(filtered)
+            output_columns = [
+                "_dataset_row_number",
+                *selected_columns,
+            ]
+            output_columns = list(dict.fromkeys(output_columns))
+            filtered = filtered[output_columns]
+
+            if sort_by:
+                filtered = filtered.sort_values(
+                    sort_by,
+                    ascending=order.lower() != "desc",
+                    kind="stable",
+                ).head(needed)
+                candidates.append(filtered)
+            else:
+                candidates.append(filtered)
+                if matching_rows_seen >= needed:
+                    break
+
+        if candidates:
+            combined = pd.concat(candidates, ignore_index=True)
+            if sort_by:
+                combined = combined.sort_values(
+                    sort_by,
+                    ascending=order.lower() != "desc",
+                    kind="stable",
+                ).head(needed)
+            has_more = len(combined) > safe_offset + safe_limit
+            page = combined.iloc[
+                safe_offset:safe_offset + safe_limit
+            ]
+            records = page.replace({np.nan: None}).to_dict(
+                orient="records"
+            )
+        else:
+            has_more = False
+            records = []
+
+        path = self.dataset_paths[dataset]
+        return self._result(
+            tool="query_dataset_rows",
+            summary=(
+                f"Returned {len(records):,} actual {dataset} row(s) "
+                f"from {path.name}."
+            ),
+            data={
+                "dataset": dataset,
+                "source": str(path.relative_to(self.package_dir)),
+                "requested_row_number": row_number,
+                "filters": effective_filters,
+                "columns": selected_columns,
+                "sort_by": sort_by,
+                "order": order,
+                "offset": safe_offset,
+                "limit": safe_limit,
+                "rows_scanned": rows_scanned,
+                "matching_rows_seen": matching_rows_seen,
+                "has_more": has_more,
+                "rows": records,
+            },
+            evidence=self._evidence(
+                dataset,
+                (
+                    "Exact row retrieval; "
+                    f"filters={effective_filters or 'none'}; "
+                    f"columns={selected_columns}."
+                ),
+                len(records),
+            ),
+            limitations=[
+                (
+                    "CSV data-row numbers are one-based and exclude the "
+                    "header row."
+                ),
+                (
+                    "A limited page of matching rows is returned to the LLM; "
+                    "calculations run over all matching rows through a "
+                    "computation tool."
+                ),
+            ],
+        )
+
+    def calculate_dataset_columns(
+        self,
+        dataset: str,
+        columns: list[str],
+        operation: str = "sum",
+        filters: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Compute over every matching value without sending every row."""
+        available_columns = self.dataset_columns(dataset)
+        clean_columns = [
+            str(column).strip()
+            for column in columns
+        ]
+        missing = [
+            column
+            for column in clean_columns
+            if column not in available_columns
+        ]
+        if missing:
+            raise ValueError(
+                f"Calculation columns are unavailable in {dataset}: "
+                f"{', '.join(missing)}."
+            )
+        if not clean_columns:
+            raise ValueError("At least one calculation column is required.")
+
+        operation = operation.strip().lower()
+        allowed = {
+            "sum",
+            "mean",
+            "median",
+            "min",
+            "max",
+            "std",
+            "count",
+            "range",
+        }
+        if operation not in allowed:
+            raise ValueError(
+                "operation must be sum, mean, median, min, max, std, "
+                "count, or range."
+            )
+
+        collected: dict[str, list[np.ndarray]] = {
+            column: []
+            for column in clean_columns
+        }
+        matching_rows = 0
+
+        for chunk in self._iter_dataset_chunks(dataset):
+            filtered = self._apply_query_filters(chunk, filters)
+            if filtered.empty:
+                continue
+            matching_rows += len(filtered)
+            for column in clean_columns:
+                values = pd.to_numeric(
+                    filtered[column],
+                    errors="coerce",
+                ).dropna()
+                if len(values):
+                    collected[column].append(
+                        values.to_numpy(dtype=float)
+                    )
+
+        results: dict[str, Any] = {}
+        for column in clean_columns:
+            arrays = collected[column]
+            values = (
+                np.concatenate(arrays)
+                if arrays
+                else np.asarray([], dtype=float)
+            )
+
+            if operation == "count":
+                value: Any = int(len(values))
+            elif not len(values):
+                value = None
+            elif operation == "sum":
+                value = float(np.sum(values))
+            elif operation == "mean":
+                value = float(np.mean(values))
+            elif operation == "median":
+                value = float(np.median(values))
+            elif operation == "min":
+                value = float(np.min(values))
+            elif operation == "max":
+                value = float(np.max(values))
+            elif operation == "std":
+                value = float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+            else:
+                value = float(np.max(values) - np.min(values))
+
+            results[column] = {
+                "operation": operation,
+                "value": value,
+                "numeric_values_used": int(len(values)),
+            }
+
+        return self._result(
+            tool="calculate_dataset_columns",
+            summary=(
+                f"Calculated {operation} for {len(clean_columns)} "
+                f"column(s) using {matching_rows:,} matching {dataset} rows."
+            ),
+            data={
+                "dataset": dataset,
+                "operation": operation,
+                "filters": filters or [],
+                "matching_rows": matching_rows,
+                "results": results,
+            },
+            evidence=self._evidence(
+                dataset,
+                (
+                    f"{operation} calculation over all matching values; "
+                    f"filters={filters or 'none'}."
+                ),
+                matching_rows,
+            ),
+        )
+
+    def calculate_xypt_path_length(
+        self,
+        part_id: int | None,
+        layer: int,
+        coordinate_system: str = "registered_xct",
+    ) -> dict[str, Any]:
+        """Sum valid ordered XYPT segments for one part and layer."""
+        dataset = "xypt"
+        available = self.dataset_columns(dataset)
+        coordinate_options = {
+            "registered_xct": [
+                "registered_xct_x",
+                "registered_xct_y",
+                "registered_xct_z",
+            ],
+            "part_local": ["x_local", "y_local", "z_mm"],
+            "machine": ["x_machine", "y_machine", "z_mm"],
+        }
+        coordinate_system = coordinate_system.strip().lower()
+        if coordinate_system == "auto":
+            coordinate_system = next(
+                (
+                    name
+                    for name, required in coordinate_options.items()
+                    if all(column in available for column in required)
+                ),
+                "",
+            )
+        if coordinate_system not in coordinate_options:
+            raise ValueError(
+                "coordinate_system must be registered_xct, part_local, "
+                "machine, or auto."
+            )
+
+        coordinate_columns = coordinate_options[coordinate_system]
+        missing_coordinates = [
+            column
+            for column in coordinate_columns
+            if column not in available
+        ]
+        if missing_coordinates:
+            raise ValueError(
+                f"{coordinate_system} coordinates are unavailable: "
+                f"{', '.join(missing_coordinates)}."
+            )
+
+        filters = [
+            {"column": "layer", "operator": "eq", "value": int(layer)},
+        ]
+        if part_id is not None:
+            filters.insert(
+                0,
+                {
+                    "column": "part_id",
+                    "operator": "eq",
+                    "value": int(part_id),
+                },
+            )
+        chunks: list[pd.DataFrame] = []
+        for chunk in self._iter_dataset_chunks(dataset):
+            filtered = self._apply_query_filters(chunk, filters)
+            if not filtered.empty:
+                chunks.append(filtered)
+
+        if not chunks:
+            raise ValueError(
+                (
+                    f"No XYPT rows matched Part {part_id}, Layer {layer}."
+                    if part_id is not None
+                    else f"No XYPT rows matched Layer {layer}."
+                )
+            )
+
+        frame = pd.concat(chunks, ignore_index=True)
+        order_column = next(
+            (
+                column
+                for column in [
+                    "part_point_index",
+                    "layer_point_index",
+                    "source_file_row",
+                    "_dataset_row_number",
+                ]
+                if column in frame.columns
+            ),
+            "_dataset_row_number",
+        )
+        if "connect_from_previous" in frame.columns:
+            connection_rule = "connect_from_previous == true"
+        elif "path_segment_id" in frame.columns:
+            connection_rule = "same path_segment_id"
+        else:
+            connection_rule = (
+                "consecutive rows; no explicit segment-break column existed"
+            )
+
+        if part_id is None and "part_id" in frame.columns:
+            grouped_frames = list(frame.groupby("part_id", sort=True))
+        else:
+            grouped_frames = [(part_id, frame)]
+
+        part_results = []
+        for group_part_id, part_frame in grouped_frames:
+            part_frame = part_frame.sort_values(
+                order_column,
+                kind="stable",
+            ).reset_index(drop=True)
+            coordinates = part_frame[coordinate_columns].apply(
+                pd.to_numeric,
+                errors="coerce",
+            )
+            valid_coordinates = coordinates.notna().all(axis=1)
+            deltas = coordinates.diff()
+            distances_3d = np.sqrt((deltas ** 2).sum(axis=1))
+            distances_xy = np.sqrt(
+                (deltas[coordinate_columns[:2]] ** 2).sum(axis=1)
+            )
+
+            if "connect_from_previous" in part_frame.columns:
+                connected = self._boolean_series(
+                    part_frame["connect_from_previous"]
+                )
+            elif "path_segment_id" in part_frame.columns:
+                current_segment = pd.to_numeric(
+                    part_frame["path_segment_id"],
+                    errors="coerce",
+                )
+                connected = current_segment.eq(current_segment.shift(1))
+            else:
+                connected = pd.Series(
+                    [False, *([True] * max(0, len(part_frame) - 1))],
+                    index=part_frame.index,
+                )
+
+            connected = (
+                connected
+                & valid_coordinates
+                & valid_coordinates.shift(1, fill_value=False)
+            )
+            segment_distances_3d = distances_3d[connected].dropna()
+            segment_distances_xy = distances_xy[connected].dropna()
+            part_results.append(
+                {
+                    "part_id": (
+                        int(group_part_id)
+                        if group_part_id is not None
+                        else None
+                    ),
+                    "matching_points": int(len(part_frame)),
+                    "valid_segments": int(len(segment_distances_3d)),
+                    "path_length_3d_mm": float(
+                        segment_distances_3d.sum()
+                    ),
+                    "path_length_xy_mm": float(
+                        segment_distances_xy.sum()
+                    ),
+                    "mean_segment_length_mm": (
+                        float(segment_distances_3d.mean())
+                        if len(segment_distances_3d)
+                        else None
+                    ),
+                    "max_segment_length_mm": (
+                        float(segment_distances_3d.max())
+                        if len(segment_distances_3d)
+                        else None
+                    ),
+                }
+            )
+
+        total_3d = float(
+            sum(item["path_length_3d_mm"] for item in part_results)
+        )
+        total_xy = float(
+            sum(item["path_length_xy_mm"] for item in part_results)
+        )
+        total_segments = int(
+            sum(item["valid_segments"] for item in part_results)
+        )
+        scope = (
+            f"Part {part_id}, Layer {layer}"
+            if part_id is not None
+            else f"all parts in Layer {layer}"
+        )
+        return self._result(
+            tool="calculate_xypt_path_length",
+            summary=(
+                f"XYPT path length for {scope} is "
+                f"{total_3d:.6g} mm in {coordinate_system} coordinates, "
+                f"using {total_segments:,} valid segments."
+            ),
+            data={
+                "part_id": int(part_id) if part_id is not None else None,
+                "layer": int(layer),
+                "coordinate_system": coordinate_system,
+                "coordinate_columns": coordinate_columns,
+                "order_column": order_column,
+                "connection_rule": connection_rule,
+                "matching_points": int(len(frame)),
+                "valid_segments": total_segments,
+                "path_length_3d_mm": total_3d,
+                "path_length_xy_mm": total_xy,
+                "parts": part_results,
+            },
+            evidence=self._evidence(
+                dataset,
+                (
+                    "Euclidean distance summed between ordered connected "
+                    f"XYPT rows for {scope}; "
+                    f"coordinates={coordinate_columns}; "
+                    f"connection_rule={connection_rule}."
+                ),
+                len(frame),
+            ),
+            limitations=[
+                (
+                    "This measures the retained/sampled XYPT polyline. It is "
+                    "an approximation of the full commanded path if the "
+                    "package does not retain every source point."
+                ),
+                (
+                    "Disconnected exposure segments are not bridged, so "
+                    "laser-off travel through air is excluded."
+                ),
+            ],
+            viewer_action={
+                "part_id": int(part_id) if part_id is not None else None,
+                "xypt_layer": int(layer),
+                "overlays": {"xypt_path": True},
+            },
         )
 
     def geometry_info(
@@ -965,9 +1661,40 @@ class DTRepository:
         limitation = definition.get("limitation")
         return [limitation] if limitation else []
 
-    def summarize_part(self, part_id: int) -> dict[str, Any]:
+    def _summary_data_access(
+        self,
+        dataset: str,
+        matching_rows: int,
+        default_filters: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Describe how the LLM can drill through a summary."""
+        path = self.dataset_paths[dataset]
+        columns = self.dataset_columns(dataset)
+        return {
+            "dataset": dataset,
+            "source": str(path.relative_to(self.package_dir)),
+            "matching_rows": int(matching_rows),
+            "available_columns": columns,
+            "default_filters": default_filters,
+            "exact_row_tool": "query_dataset_rows",
+            "calculation_tool": "calculate_dataset_columns",
+            "tool_instructions": (
+                "The summary is an overview, not a replacement for these "
+                "records. Call query_dataset_rows for actual values or "
+                "calculate_dataset_columns for a calculation over every "
+                "matching row."
+            ),
+        }
+
+    def summarize_part(
+        self,
+        part_id: int,
+        requested_columns: list[str] | None = None,
+        include_data_access: bool = True,
+    ) -> dict[str, Any]:
         sections: dict[str, Any] = {}
         evidence: list[dict[str, Any]] = []
+        data_access: dict[str, Any] = {}
 
         for dataset in ["melt_pool", "xypt", "xct"]:
             if dataset not in self.dataset_paths:
@@ -983,11 +1710,33 @@ class DTRepository:
                 "filters": applied,
             }
 
-            for alias in METRIC_ALIASES.get(dataset, {}):
-                try:
-                    column = self._resolve_metric(dataset, alias)
-                except ValueError:
-                    continue
+            if requested_columns:
+                metric_columns = [
+                    column
+                    for column in requested_columns
+                    if column in frame.columns
+                ]
+            else:
+                metric_columns = []
+                for alias in METRIC_ALIASES.get(dataset, {}):
+                    try:
+                        column = self._resolve_metric(dataset, alias)
+                    except ValueError:
+                        continue
+                    if column not in metric_columns:
+                        metric_columns.append(column)
+
+            missing_requested = [
+                column
+                for column in (requested_columns or [])
+                if column not in frame.columns
+            ]
+            if missing_requested:
+                section["requested_columns_unavailable_here"] = (
+                    missing_requested
+                )
+
+            for column in metric_columns:
                 numeric = pd.to_numeric(
                     filtered[column],
                     errors="coerce",
@@ -1001,6 +1750,18 @@ class DTRepository:
                 }
 
             sections[dataset] = section
+            if include_data_access:
+                data_access[dataset] = self._summary_data_access(
+                    dataset,
+                    len(filtered),
+                    [
+                        {
+                            "column": "part_id",
+                            "operator": "eq",
+                            "value": int(part_id),
+                        }
+                    ],
+                )
             evidence.extend(
                 self._evidence(
                     dataset,
@@ -1015,7 +1776,17 @@ class DTRepository:
                 f"Summarized Part {part_id} across "
                 f"{len(sections)} available point datasets."
             ),
-            data={"part_id": int(part_id), "datasets": sections},
+            data={
+                "part_id": int(part_id),
+                "requested_columns": requested_columns or [],
+                "datasets": sections,
+                "data_access": data_access,
+                "next_step": (
+                    "Use the data_access entries to retrieve exact rows or "
+                    "calculate over all matching values. Do not infer that "
+                    "unreported values are unavailable."
+                ),
+            },
             evidence=evidence,
             limitations=[
                 "Summaries describe available measurements and candidate signals; they do not establish causation or certify part quality."
@@ -1023,9 +1794,16 @@ class DTRepository:
             viewer_action={"part_id": int(part_id)},
         )
 
-    def summarize_layer(self, part_id: int, layer: int) -> dict[str, Any]:
+    def summarize_layer(
+        self,
+        part_id: int,
+        layer: int,
+        requested_columns: list[str] | None = None,
+        include_data_access: bool = True,
+    ) -> dict[str, Any]:
         sections: dict[str, Any] = {}
         evidence: list[dict[str, Any]] = []
+        data_access: dict[str, Any] = {}
 
         for dataset in ["melt_pool", "xypt", "xct"]:
             if dataset not in self.dataset_paths:
@@ -1042,7 +1820,17 @@ class DTRepository:
                 display_eligible_only=True,
             )
             numeric_summary: dict[str, Any] = {}
-            for column in self.numeric_columns(dataset):
+            numeric_columns = self.numeric_columns(dataset)
+            if requested_columns:
+                columns_to_summarize = [
+                    column
+                    for column in requested_columns
+                    if column in numeric_columns
+                ]
+            else:
+                columns_to_summarize = numeric_columns
+
+            for column in columns_to_summarize:
                 if column in {
                     "part_id",
                     layer_column,
@@ -1067,6 +1855,31 @@ class DTRepository:
                 "layer_column": layer_column,
                 "metrics": numeric_summary,
             }
+            if requested_columns:
+                sections[dataset][
+                    "requested_columns_unavailable_here"
+                ] = [
+                    column
+                    for column in requested_columns
+                    if column not in frame.columns
+                ]
+            if include_data_access:
+                data_access[dataset] = self._summary_data_access(
+                    dataset,
+                    len(filtered),
+                    [
+                        {
+                            "column": "part_id",
+                            "operator": "eq",
+                            "value": int(part_id),
+                        },
+                        {
+                            "column": layer_column,
+                            "operator": "eq",
+                            "value": int(layer),
+                        },
+                    ],
+                )
             evidence.extend(
                 self._evidence(
                     dataset,
@@ -1087,7 +1900,14 @@ class DTRepository:
             data={
                 "part_id": int(part_id),
                 "layer": int(layer),
+                "requested_columns": requested_columns or [],
                 "datasets": sections,
+                "data_access": data_access,
+                "next_step": (
+                    "Use the data_access entries to retrieve exact rows or "
+                    "calculate over every matching value. The summary does "
+                    "not remove access to the underlying records."
+                ),
             },
             evidence=evidence,
             limitations=[
@@ -1285,6 +2105,152 @@ class DTRepository:
                 "layer_start": layer_start,
                 "layer_end": layer_end,
             },
+        )
+
+    def analyze_cross_modal_regions(
+        self,
+        part_id: int | None = None,
+        require_all_three: bool = False,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        dataset = "cross_modal"
+        frame = self.load_dataset(dataset)
+        working = frame.copy()
+        applied: dict[str, Any] = {}
+
+        if part_id is not None:
+            part_column = (
+                "part_id"
+                if "part_id" in working.columns
+                else "cross_modal_part_id"
+            )
+            if part_column not in working.columns:
+                raise ValueError(
+                    "The cross-modal summary has no part identifier."
+                )
+            numeric_part = pd.to_numeric(
+                working[part_column],
+                errors="coerce",
+            )
+            working = working.loc[numeric_part == int(part_id)].copy()
+            applied["part_id"] = int(part_id)
+
+        if require_all_three:
+            if "has_all_three_modalities" not in working.columns:
+                raise ValueError(
+                    "The cross-modal summary has no all-three overlap flag."
+                )
+            flag = (
+                working["has_all_three_modalities"]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .isin(["true", "1", "yes"])
+            )
+            working = working.loc[flag].copy()
+            applied["require_all_three"] = True
+
+        def flag_count(column: str) -> int:
+            if column not in working.columns:
+                return 0
+            return int(
+                working[column]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .isin(["true", "1", "yes"])
+                .sum()
+            )
+
+        sort_columns = [
+            column
+            for column in [
+                "modality_count",
+                "xct_point_count",
+                "melt_pool_mean_heatmap",
+                "melt_pool_mean_intensity",
+            ]
+            if column in working.columns
+        ]
+        if sort_columns:
+            for column in sort_columns:
+                working[column] = pd.to_numeric(
+                    working[column],
+                    errors="coerce",
+                )
+            ranked = working.sort_values(
+                sort_columns,
+                ascending=[False] * len(sort_columns),
+                kind="stable",
+            )
+        else:
+            ranked = working
+
+        preferred_columns = [
+            "cross_modal_region_id",
+            "part_id",
+            "region_center_x_mm",
+            "region_center_y_mm",
+            "region_center_z_mm",
+            "modalities_present",
+            "modality_count",
+            "melt_pool_point_count",
+            "melt_pool_mean_intensity",
+            "melt_pool_mean_spreading",
+            "melt_pool_mean_heatmap",
+            "xypt_point_count",
+            "xypt_mean_power_w",
+            "xct_point_count",
+            "xct_mean_candidate_score",
+            "xct_max_candidate_score",
+        ]
+        selected_columns = [
+            column
+            for column in preferred_columns
+            if column in ranked.columns
+        ]
+        top_regions = ranked[selected_columns].head(
+            max(1, min(int(limit), 100))
+        )
+
+        return self._result(
+            tool="analyze_cross_modal_regions",
+            summary=(
+                f"Analyzed {len(working):,} cross-modal spatial regions"
+                + (
+                    f" for Part {part_id}."
+                    if part_id is not None
+                    else "."
+                )
+            ),
+            data={
+                "filters": applied,
+                "region_count": int(len(working)),
+                "all_three_modalities": flag_count(
+                    "has_all_three_modalities"
+                ),
+                "melt_pool_and_xct": flag_count(
+                    "has_melt_pool_and_xct"
+                ),
+                "xypt_and_xct": flag_count(
+                    "has_xypt_and_xct"
+                ),
+                "top_regions": top_regions.to_dict(orient="records"),
+            },
+            evidence=self._evidence(
+                dataset,
+                (
+                    "Shared canonical-XCT-frame spatial cells containing "
+                    "aggregated melt-pool, XYPT, and XCT measurements."
+                ),
+                len(working),
+            ),
+            limitations=[
+                "Spatial co-location within a configured cell is association, not causation.",
+                "Results depend on registration quality and selected cell sizes.",
+                "Cell-boundary effects can place physically close points in adjacent regions.",
+            ],
+            viewer_action={"part_id": part_id},
         )
 
     def registration_quality(

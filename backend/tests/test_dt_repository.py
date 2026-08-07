@@ -85,15 +85,94 @@ class DTRepositoryTests(unittest.TestCase):
 
         pd.DataFrame(
             [
-                {"part_id": 1, "layer": 1, "power_w": 100},
-                {"part_id": 1, "layer": 2, "power_w": 110},
-                {"part_id": 2, "layer": 1, "power_w": 120},
-                {"part_id": 2, "layer": 2, "power_w": 130},
+                {
+                    "part_id": 1,
+                    "layer": 1,
+                    "part_point_index": 0,
+                    "power_w": 100,
+                    "registered_xct_x": 0,
+                    "registered_xct_y": 0,
+                    "registered_xct_z": 0,
+                    "path_segment_id": 0,
+                    "connect_from_previous": False,
+                },
+                {
+                    "part_id": 1,
+                    "layer": 1,
+                    "part_point_index": 1,
+                    "power_w": 100,
+                    "registered_xct_x": 3,
+                    "registered_xct_y": 0,
+                    "registered_xct_z": 0,
+                    "path_segment_id": 0,
+                    "connect_from_previous": True,
+                },
+                {
+                    "part_id": 1,
+                    "layer": 1,
+                    "part_point_index": 2,
+                    "power_w": 100,
+                    "registered_xct_x": 3,
+                    "registered_xct_y": 4,
+                    "registered_xct_z": 0,
+                    "path_segment_id": 0,
+                    "connect_from_previous": True,
+                },
+                {
+                    "part_id": 1,
+                    "layer": 2,
+                    "part_point_index": 0,
+                    "power_w": 110,
+                    "registered_xct_x": 0,
+                    "registered_xct_y": 0,
+                    "registered_xct_z": 0.02,
+                    "path_segment_id": 0,
+                    "connect_from_previous": False,
+                },
+                {
+                    "part_id": 2,
+                    "layer": 1,
+                    "part_point_index": 0,
+                    "power_w": 120,
+                    "registered_xct_x": 0,
+                    "registered_xct_y": 0,
+                    "registered_xct_z": 0,
+                    "path_segment_id": 0,
+                    "connect_from_previous": False,
+                },
+                {
+                    "part_id": 2,
+                    "layer": 2,
+                    "part_point_index": 0,
+                    "power_w": 130,
+                    "registered_xct_x": 0,
+                    "registered_xct_y": 0,
+                    "registered_xct_z": 0.02,
+                    "path_segment_id": 0,
+                    "connect_from_previous": False,
+                },
             ]
         ).to_csv(
             processed / "xypt_points_master_registered.csv",
             index=False,
         )
+
+        pd.DataFrame(
+            [
+                {
+                    "part_id": 1,
+                    "layer": 1,
+                    "point_count": 3,
+                    "avg_intensity_score": 0.2,
+                },
+                {
+                    "part_id": 1,
+                    "layer": 2,
+                    "point_count": 1,
+                    "avg_intensity_score": 0.4,
+                },
+            ]
+        ).to_csv(processed / "layer_summary.csv", index=False)
 
         self.repository = DTRepository(self.package)
         self.tools = DTToolRegistry(self.repository)
@@ -135,6 +214,94 @@ class DTRepositoryTests(unittest.TestCase):
             },
         )
         self.assertTrue(result["error"])
+
+    def test_query_exact_row_and_columns(self) -> None:
+        result = self.repository.query_dataset_rows(
+            dataset="xypt",
+            filters=[
+                {"column": "part_id", "operator": "eq", "value": 1},
+                {"column": "layer", "operator": "eq", "value": 1},
+                {
+                    "column": "part_point_index",
+                    "operator": "eq",
+                    "value": 1,
+                },
+            ],
+            columns=[
+                "registered_xct_x",
+                "registered_xct_y",
+                "registered_xct_z",
+            ],
+        )
+        row = result["data"]["rows"][0]
+        self.assertEqual(row["registered_xct_x"], 3)
+        self.assertEqual(row["registered_xct_y"], 0)
+
+    def test_query_summary_record(self) -> None:
+        result = self.repository.query_dataset_rows(
+            dataset="layer_summary",
+            filters=[
+                {"column": "part_id", "operator": "eq", "value": 1},
+                {"column": "layer", "operator": "eq", "value": 2},
+            ],
+            columns=["point_count", "avg_intensity_score"],
+        )
+        self.assertEqual(result["data"]["rows"][0]["point_count"], 1)
+
+    def test_calculate_filtered_column_sum(self) -> None:
+        result = self.repository.calculate_dataset_columns(
+            dataset="xypt",
+            columns=["power_w"],
+            operation="sum",
+            filters=[
+                {"column": "part_id", "operator": "eq", "value": 1},
+                {"column": "layer", "operator": "eq", "value": 1},
+            ],
+        )
+        self.assertEqual(
+            result["data"]["results"]["power_w"]["value"],
+            300,
+        )
+
+    def test_calculate_xypt_path_length(self) -> None:
+        result = self.repository.calculate_xypt_path_length(
+            part_id=1,
+            layer=1,
+        )
+        self.assertAlmostEqual(
+            result["data"]["path_length_3d_mm"],
+            7.0,
+        )
+        self.assertEqual(result["data"]["valid_segments"], 2)
+
+        all_parts = self.repository.calculate_xypt_path_length(
+            part_id=None,
+            layer=1,
+        )
+        self.assertAlmostEqual(
+            all_parts["data"]["path_length_3d_mm"],
+            7.0,
+        )
+        self.assertEqual(len(all_parts["data"]["parts"]), 2)
+
+    def test_summary_retains_underlying_data_access(self) -> None:
+        result = self.repository.summarize_layer(
+            part_id=1,
+            layer=1,
+            requested_columns=["power_w", "registered_xct_x"],
+        )
+        access = result["data"]["data_access"]["xypt"]
+        self.assertEqual(access["exact_row_tool"], "query_dataset_rows")
+        self.assertEqual(
+            access["calculation_tool"],
+            "calculate_dataset_columns",
+        )
+        self.assertIn("registered_xct_x", access["available_columns"])
+        self.assertEqual(access["matching_rows"], 3)
+        self.assertIn(
+            "power_w",
+            result["data"]["datasets"]["xypt"]["metrics"],
+        )
 
 
 if __name__ == "__main__":

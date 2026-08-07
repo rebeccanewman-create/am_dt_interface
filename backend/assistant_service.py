@@ -163,6 +163,245 @@ class DTAssistantService:
         layer_match = re.search(r"\blayer\s*(\d+)\b", text)
         part_id = int(part_match.group(1)) if part_match else None
         layer = int(layer_match.group(1)) if layer_match else None
+        dataset = self._detect_dataset(text)
+
+        if (
+            dataset == "xypt"
+            and layer is not None
+            and any(
+                phrase in text
+                for phrase in [
+                    "path length",
+                    "scan length",
+                    "total path",
+                    "total distance",
+                    "distance traveled",
+                    "distance travelled",
+                ]
+            )
+        ):
+            return [
+                self.tools.execute(
+                    "calculate_xypt_path_length",
+                    {
+                        "part_id": part_id,
+                        "layer": layer,
+                        "coordinate_system": "registered_xct",
+                    },
+                )
+            ]
+
+        calculation_operation = self._detect_calculation_operation(text)
+        if calculation_operation:
+            try:
+                available_columns = self.repository.dataset_columns(dataset)
+            except ValueError:
+                available_columns = []
+            calculation_columns = self._detect_requested_columns(
+                text,
+                available_columns,
+            )
+            calculation_columns = [
+                column
+                for column in calculation_columns
+                if column not in {
+                    "part_id",
+                    "layer",
+                    "part_point_index",
+                    "layer_point_index",
+                    "frame_index",
+                    "slice_index",
+                }
+            ]
+            if not calculation_columns:
+                try:
+                    calculation_columns = [
+                        self.repository._resolve_metric(
+                            dataset,
+                            self._detect_metric(text),
+                        )
+                    ]
+                except ValueError:
+                    calculation_columns = []
+
+            if calculation_columns:
+                filters = []
+                if part_id is not None and "part_id" in available_columns:
+                    filters.append(
+                        {
+                            "column": "part_id",
+                            "operator": "eq",
+                            "value": part_id,
+                        }
+                    )
+                layer_column = next(
+                    (
+                        column
+                        for column in [
+                            "layer",
+                            "estimated_layer",
+                            "representative_layer",
+                            "slice_index",
+                        ]
+                        if column in available_columns
+                    ),
+                    None,
+                )
+                if layer is not None and layer_column:
+                    filters.append(
+                        {
+                            "column": layer_column,
+                            "operator": "eq",
+                            "value": layer,
+                        }
+                    )
+                return [
+                    self.tools.execute(
+                        "calculate_dataset_columns",
+                        {
+                            "dataset": dataset,
+                            "columns": calculation_columns[:10],
+                            "operation": calculation_operation,
+                            "filters": filters,
+                        },
+                    )
+                ]
+
+        row_match = re.search(
+            r"\b(?:data\s*)?row\s*(?:number\s*)?#?\s*(\d+)\b",
+            text,
+        )
+        point_match = re.search(
+            r"\b(?:point|frame|slice|candidate)\s*"
+            r"(?:number|index)?\s*#?\s*(\d+)\b",
+            text,
+        )
+        wants_exact_record = (
+            row_match is not None
+            or point_match is not None
+            or any(
+                phrase in text
+                for phrase in [
+                    "show the row",
+                    "return the row",
+                    "exact record",
+                    "recorded value",
+                    "specific point",
+                    "point coordinate",
+                    "point's coordinate",
+                ]
+            )
+        )
+
+        if wants_exact_record:
+            try:
+                available_columns = self.repository.dataset_columns(dataset)
+            except ValueError:
+                available_columns = []
+
+            filters: list[dict[str, Any]] = []
+            if part_id is not None and "part_id" in available_columns:
+                filters.append(
+                    {
+                        "column": "part_id",
+                        "operator": "eq",
+                        "value": part_id,
+                    }
+                )
+            layer_column = next(
+                (
+                    column
+                    for column in [
+                        "layer",
+                        "estimated_layer",
+                        "representative_layer",
+                        "slice_index",
+                    ]
+                    if column in available_columns
+                ),
+                None,
+            )
+            if layer is not None and layer_column:
+                filters.append(
+                    {
+                        "column": layer_column,
+                        "operator": "eq",
+                        "value": layer,
+                    }
+                )
+
+            if point_match:
+                point_value = int(point_match.group(1))
+                point_column = next(
+                    (
+                        column
+                        for column in [
+                            "part_point_index",
+                            "frame_index",
+                            "point_index",
+                            "layer_point_index",
+                            "candidate_index",
+                            "slice_index",
+                        ]
+                        if column in available_columns
+                    ),
+                    None,
+                )
+                if point_column:
+                    filters.append(
+                        {
+                            "column": point_column,
+                            "operator": "eq",
+                            "value": point_value,
+                        }
+                    )
+
+            requested_columns = self._detect_requested_columns(
+                text,
+                available_columns,
+            )
+            return [
+                self.tools.execute(
+                    "query_dataset_rows",
+                    {
+                        "dataset": dataset,
+                        "row_number": (
+                            int(row_match.group(1))
+                            if row_match
+                            else None
+                        ),
+                        "filters": filters,
+                        "columns": requested_columns or None,
+                        "limit": 20,
+                    },
+                )
+            ]
+
+        if any(
+            phrase in text
+            for phrase in [
+                "cross modal",
+                "cross-modal",
+                "overlap",
+                "co-locat",
+                "connect xct",
+                "near xct",
+                "xct region",
+            ]
+        ):
+            return [
+                self.tools.execute(
+                    "analyze_cross_modal_regions",
+                    {
+                        "part_id": part_id,
+                        "require_all_three": (
+                            "all three" in text
+                            or "all modalities" in text
+                        ),
+                        "limit": 20,
+                    },
+                )
+            ]
 
         if any(
             word in text
@@ -171,7 +410,9 @@ class DTAssistantService:
                 "align",
                 "outside",
                 "hidden",
-                "coordinate",
+                "coordinate system",
+                "coordinate frame",
+                "coordinate mapping",
                 "datum",
                 "accur",
             ]
@@ -220,7 +461,6 @@ class DTAssistantService:
             return [self.tools.execute("get_package_overview", {})]
 
         metric = self._detect_metric(text)
-        dataset = self._detect_dataset(text)
 
         if any(
             phrase in text
@@ -237,7 +477,14 @@ class DTAssistantService:
             return [
                 self.tools.execute(
                     "summarize_layer",
-                    {"part_id": part_id, "layer": layer},
+                    {
+                        "part_id": part_id,
+                        "layer": layer,
+                        "requested_columns": (
+                            self._summary_requested_columns(text)
+                        ),
+                        "include_data_access": True,
+                    },
                 )
             ]
 
@@ -289,7 +536,13 @@ class DTAssistantService:
             return [
                 self.tools.execute(
                     "summarize_part",
-                    {"part_id": part_id},
+                    {
+                        "part_id": part_id,
+                        "requested_columns": (
+                            self._summary_requested_columns(text)
+                        ),
+                        "include_data_access": True,
+                    },
                 )
             ]
 
@@ -303,11 +556,97 @@ class DTAssistantService:
 
     @staticmethod
     def _detect_dataset(text: str) -> str:
+        if "cross modal" in text or "cross-modal" in text:
+            return "cross_modal"
+        if "xct slice summary" in text:
+            return "xct_slice_summary"
+        if "xct part summary" in text:
+            return "xct_part_summary"
+        if "layer summary" in text:
+            return "layer_summary"
+        if "part summary" in text:
+            return "part_summary"
         if "xypt" in text or "path" in text or "machine position" in text:
             return "xypt"
         if "xct" in text or "candidate" in text or "density" in text:
             return "xct"
         return "melt_pool"
+
+    @staticmethod
+    def _detect_requested_columns(
+        text: str,
+        available_columns: list[str],
+    ) -> list[str]:
+        requested = []
+        normalized_text = re.sub(r"[^a-z0-9]+", " ", text.lower())
+
+        for column in available_columns:
+            normalized_column = re.sub(
+                r"[^a-z0-9]+",
+                " ",
+                column.lower(),
+            ).strip()
+            if (
+                column.lower() in text.lower()
+                or (
+                    normalized_column
+                    and normalized_column in normalized_text
+                )
+            ):
+                requested.append(column)
+
+        if "coordinate" in text:
+            for column in [
+                "part_id",
+                "layer",
+                "part_point_index",
+                "layer_point_index",
+                "frame_index",
+                "slice_index",
+                "registered_xct_x",
+                "registered_xct_y",
+                "registered_xct_z",
+                "x_local",
+                "y_local",
+                "z_mm",
+                "x_machine",
+                "y_machine",
+            ]:
+                if column in available_columns and column not in requested:
+                    requested.append(column)
+
+        return requested
+
+    def _summary_requested_columns(self, text: str) -> list[str] | None:
+        requested: list[str] = []
+        for dataset in ["melt_pool", "xypt", "xct"]:
+            if dataset not in self.repository.dataset_paths:
+                continue
+            try:
+                available = self.repository.dataset_columns(dataset)
+            except ValueError:
+                continue
+            for column in self._detect_requested_columns(text, available):
+                if column not in requested:
+                    requested.append(column)
+        return requested or None
+
+    @staticmethod
+    def _detect_calculation_operation(text: str) -> str | None:
+        patterns = [
+            ("std", ["standard deviation", "std"]),
+            ("median", ["median"]),
+            ("mean", ["average", "mean"]),
+            ("range", ["numeric range", "value range"]),
+            ("sum", ["sum", "add up", "total of"]),
+            ("count", ["how many", "count"]),
+            ("max", ["maximum", "max value"]),
+            ("min", ["minimum", "min value"]),
+        ]
+        for operation, phrases in patterns:
+            if any(phrase in text for phrase in phrases):
+                return operation
+        return None
 
     @staticmethod
     def _detect_metric(text: str) -> str:

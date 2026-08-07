@@ -43,6 +43,30 @@ Reasoning requirements:
 Use package metadata tools for questions about coordinate systems,
 transformations, methods, provenance, limitations, and data availability.
 Use numeric tools for every quantitative comparison or calculation.
+
+Retrieval policy:
+- Do not use summarize_part or summarize_layer when the user requests a
+  particular row, column, point, frame, slice, region, identifier, coordinate,
+  or recorded value. Use get_data_source_info when the schema is unfamiliar,
+  then query_dataset_rows.
+- Use calculate_dataset_columns for calculations over complete filtered
+  columns. Do not calculate from a short sample returned by a row-query tool.
+- Use calculate_xypt_path_length for XYPT path-length questions. Do not sum
+  distances in prose, and do not connect across segment breaks.
+- Summary tools are for broad overviews only. They must not replace exact
+  record retrieval or deterministic computation.
+- Summary results include a data_access map. Treat it as a directory to the
+  underlying records, not as a boundary on what can be inspected. If the
+  summary does not contain the precise evidence needed to answer the question,
+  call query_dataset_rows or calculate_dataset_columns in the next tool round
+  using the dataset, columns, and default filters in data_access.
+- Never say that data is unavailable merely because a field was omitted from
+  a summary. Check data_access or get_data_source_info first.
+- Access to package datasets persists throughout the conversation through the
+  tools. Re-query the authoritative file for follow-up questions rather than
+  relying on memory of an earlier summary.
+- If a tool reports that more matching rows exist, do not imply that the
+  returned page is the complete dataset.
 """.strip()
 
 

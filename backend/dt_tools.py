@@ -34,9 +34,47 @@ DATASET_PROPERTY = {
     "description": (
         "Structured dataset name returned by get_package_overview. Common "
         "names are melt_pool, xypt, xct, part_summary, layer_summary, "
-        "xct_part_summary, and xct_slice_summary. Additional package CSVs "
-        "appear as table_<filename>."
+        "xct_part_summary, xct_slice_summary, and cross_modal. Additional "
+        "package CSVs appear as table_<filename>."
     ),
+}
+
+FILTERS_PROPERTY = {
+    "type": "array",
+    "maxItems": 20,
+    "description": (
+        "Optional exact or range filters applied to CSV rows. Example: "
+        "[{\"column\":\"part_id\",\"operator\":\"eq\",\"value\":1},"
+        "{\"column\":\"layer\",\"operator\":\"eq\",\"value\":25}]."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "column": {"type": "string"},
+            "operator": {
+                "type": "string",
+                "enum": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte",
+                    "contains",
+                    "in",
+                    "not_in",
+                ],
+                "default": "eq",
+            },
+            "value": {
+                "description": (
+                    "Comparison value, or an array for in/not_in."
+                )
+            },
+        },
+        "required": ["column", "value"],
+        "additionalProperties": False,
+    },
 }
 
 
@@ -51,6 +89,124 @@ TOOL_DEFINITIONS = [
         "Inspect one dataset's path, schema, numeric columns, row count, and sample rows before choosing an unfamiliar metric.",
         {"dataset": DATASET_PROPERTY},
         ["dataset"],
+    ),
+    _function_tool(
+        "query_dataset_rows",
+        (
+            "Retrieve actual rows and requested columns from any CSV dataset. "
+            "Use this instead of a summary when the user asks for a specific "
+            "row, point, frame, slice, region, coordinate, identifier, or "
+            "recorded value. CSV data-row numbers are one-based and exclude "
+            "the header."
+        ),
+        {
+            "dataset": DATASET_PROPERTY,
+            "row_number": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": (
+                    "Optional one-based CSV data-row number, excluding the "
+                    "header row."
+                ),
+            },
+            "filters": FILTERS_PROPERTY,
+            "columns": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 40,
+                "description": (
+                    "Exact columns to return. Omit to return every column."
+                ),
+            },
+            "sort_by": {
+                "type": ["string", "null"],
+                "description": "Optional exact column used for sorting.",
+            },
+            "order": {
+                "type": "string",
+                "enum": ["asc", "desc"],
+                "default": "asc",
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500,
+                "default": 20,
+            },
+        },
+        ["dataset"],
+    ),
+    _function_tool(
+        "calculate_dataset_columns",
+        (
+            "Compute over all matching numeric values without truncating the "
+            "calculation to the rows returned to the LLM. Use for sums, "
+            "means, medians, minima, maxima, standard deviations, counts, "
+            "and ranges with arbitrary row filters."
+        ),
+        {
+            "dataset": DATASET_PROPERTY,
+            "columns": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "maxItems": 10,
+            },
+            "operation": {
+                "type": "string",
+                "enum": [
+                    "sum",
+                    "mean",
+                    "median",
+                    "min",
+                    "max",
+                    "std",
+                    "count",
+                    "range",
+                ],
+                "default": "sum",
+            },
+            "filters": FILTERS_PROPERTY,
+        },
+        ["dataset", "columns"],
+    ),
+    _function_tool(
+        "calculate_xypt_path_length",
+        (
+            "Calculate the ordered XYPT scan-path length for one part and "
+            "layer. It sums Euclidean distances only across valid connected "
+            "segments and excludes segment breaks/laser-off travel."
+        ),
+        {
+            "part_id": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": (
+                    "Optional. Omit to calculate separate lengths for every "
+                    "part in the selected layer and return their total."
+                ),
+            },
+            "layer": {
+                "type": "integer",
+                "minimum": 1,
+            },
+            "coordinate_system": {
+                "type": "string",
+                "enum": [
+                    "registered_xct",
+                    "part_local",
+                    "machine",
+                    "auto",
+                ],
+                "default": "registered_xct",
+            },
+        },
+        ["layer"],
     ),
     _function_tool(
         "get_geometry_info",
@@ -81,19 +237,48 @@ TOOL_DEFINITIONS = [
     ),
     _function_tool(
         "summarize_part",
-        "Summarize all available melt-pool, XYPT, and XCT measurements for one part.",
+        (
+            "Summarize melt-pool, XYPT, and XCT measurements for one part. "
+            "The result also returns a data_access map containing every "
+            "underlying dataset's source, columns, matching-row count, and "
+            "the exact tools/filters needed to drill into the full records. "
+            "A summary never means the remaining data is unavailable."
+        ),
         {
             "part_id": {
                 "type": "integer",
                 "minimum": 1,
                 "description": "Part identifier.",
-            }
+            },
+            "requested_columns": {
+                "type": ["array", "null"],
+                "items": {"type": "string"},
+                "maxItems": 20,
+                "description": (
+                    "Optional exact columns whose statistics are needed for "
+                    "the current question. Full dataset access is retained."
+                ),
+            },
+            "include_data_access": {
+                "type": "boolean",
+                "default": True,
+                "description": (
+                    "Keep true so the result identifies all underlying "
+                    "columns and follow-up retrieval/calculation tools."
+                ),
+            },
         },
         ["part_id"],
     ),
     _function_tool(
         "summarize_layer",
-        "Summarize available melt-pool, XYPT, and XCT data for one part and one layer.",
+        (
+            "Summarize available melt-pool, XYPT, and XCT data for one part "
+            "and layer. The result includes a data_access map for exact "
+            "follow-up row retrieval and complete calculations. Use the "
+            "follow-up tools when the overview does not directly answer the "
+            "question."
+        ),
         {
             "part_id": {
                 "type": "integer",
@@ -102,6 +287,18 @@ TOOL_DEFINITIONS = [
             "layer": {
                 "type": "integer",
                 "minimum": 1,
+            },
+            "requested_columns": {
+                "type": ["array", "null"],
+                "items": {"type": "string"},
+                "maxItems": 20,
+                "description": (
+                    "Optional exact columns to prioritize in the summary."
+                ),
+            },
+            "include_data_access": {
+                "type": "boolean",
+                "default": True,
             },
         },
         ["part_id", "layer"],
@@ -223,6 +420,26 @@ TOOL_DEFINITIONS = [
         ["dataset_x", "metric_x", "dataset_y", "metric_y"],
     ),
     _function_tool(
+        "analyze_cross_modal_regions",
+        "Analyze shared registered 3D regions containing melt-pool, XYPT, and XCT data. Use for spatial overlap, co-location, or cross-modal connection questions.",
+        {
+            "part_id": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+            },
+            "require_all_three": {
+                "type": "boolean",
+                "default": False,
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 20,
+            },
+        },
+    ),
+    _function_tool(
         "get_registration_quality",
         "Inspect XCT datum registration, transforms, fitted planes, material-containment counts, display eligibility, and stated limitations.",
         {
@@ -252,6 +469,13 @@ class DTToolRegistry:
         self.handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "get_package_overview": repository.package_overview,
             "get_data_source_info": repository.get_data_source_info,
+            "query_dataset_rows": repository.query_dataset_rows,
+            "calculate_dataset_columns": (
+                repository.calculate_dataset_columns
+            ),
+            "calculate_xypt_path_length": (
+                repository.calculate_xypt_path_length
+            ),
             "get_geometry_info": repository.geometry_info,
             "explain_metric": repository.explain_metric,
             "summarize_part": repository.summarize_part,
@@ -260,6 +484,9 @@ class DTToolRegistry:
             "compare_parts": repository.compare_parts,
             "rank_layers": repository.rank_layers,
             "analyze_relationship": repository.analyze_relationship,
+            "analyze_cross_modal_regions": (
+                repository.analyze_cross_modal_regions
+            ),
             "get_registration_quality": repository.registration_quality,
             "search_package_metadata": repository.search_metadata,
         }

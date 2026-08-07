@@ -381,12 +381,12 @@ function renderXYPTOverlays() {
 
   const pointPositions = [];
   const pointColors = [];
-  const mappedByIndex = new Map();
+  const mappedRows = [];
   const powerRange = visiblePowerRange(rows);
 
   for (const row of rows) {
     const point = mapXYPTPoint(row);
-    mappedByIndex.set(row.layerPointIndex, point);
+    mappedRows.push({ row, point });
     pointPositions.push(point.x, point.y, point.z);
 
     const color = colorForRow(row, powerRange);
@@ -418,53 +418,62 @@ function renderXYPTOverlays() {
 
     pointObject = new THREE.Points(geometry, material);
     pointObject.name = 'XYPT Full Resolution Points';
+    pointObject.renderOrder = 10;
     xyptState.viewer.scene.add(pointObject);
   }
 
   let pathSegmentCount = 0;
 
-  if (xyptState.showPath) {
-    const pathPositions = [];
+if (xyptState.showPath) {
+  const pathPositions = [];
 
-    for (const row of rows) {
-      if (!row.connectFromPrevious) continue;
+  // Connect neighboring displayed records in their original scan order.
+  // This works even when sampled layer_point_index values are not consecutive.
+  for (let index = 1; index < mappedRows.length; index += 1) {
+    const previous = mappedRows[index - 1];
+    const current = mappedRows[index];
 
-      const previous = mappedByIndex.get(row.layerPointIndex - 1);
-      const current = mappedByIndex.get(row.layerPointIndex);
-
-      if (!previous || !current) continue;
-
-      pathPositions.push(
-        previous.x,
-        previous.y,
-        previous.z,
-        current.x,
-        current.y,
-        current.z
-      );
-      pathSegmentCount += 1;
+    if (!shouldConnectXYPTRows(previous.row, current.row)) {
+      continue;
     }
 
-    if (pathPositions.length) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute(
-        'position',
-        new THREE.Float32BufferAttribute(pathPositions, 3)
-      );
+    pathPositions.push(
+      previous.point.x,
+      previous.point.y,
+      previous.point.z,
+      current.point.x,
+      current.point.y,
+      current.point.z
+    );
 
-      const material = new THREE.LineBasicMaterial({
-        color: 0xf8fafc,
-        transparent: true,
-        opacity: 0.80,
-        depthTest,
-        depthWrite: false
-      });
-
-      pathObject = new THREE.LineSegments(geometry, material);
-      pathObject.name = 'XYPT Ordered Scan Path';
-      xyptState.viewer.scene.add(pathObject);
-    }
+    pathSegmentCount += 1;
   }
+
+  if (pathPositions.length) {
+    const geometry = new THREE.BufferGeometry();
+
+    geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(pathPositions, 3)
+    );
+
+    const material = new THREE.LineBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 1,
+      // The path shares coordinates with the points and model surface.
+      // Draw it on top so it remains visible.
+      depthTest: false,
+      depthWrite: false
+    });
+
+    pathObject = new THREE.LineSegments(geometry, material);
+    pathObject.name = 'XYPT Ordered Scan Path';
+    pathObject.renderOrder = 20;
+
+    xyptState.viewer.scene.add(pathObject);
+  }
+}
 
   updateStatus(
     `Showing ${rows.length.toLocaleString()} XYPT points and ` +
@@ -472,6 +481,21 @@ function renderXYPTOverlays() {
     `Part ${xyptState.currentPart}, Layer ${xyptState.currentLayer}.`
   );
   updateReadout(rows, pathSegmentCount);
+}
+
+function shouldConnectXYPTRows(previousRow, currentRow) {
+  // Preferred rule: the package builder already marked safe segments.
+  if (currentRow.connectFromPrevious) {
+    return true;
+  }
+
+  // Backup rule for packages where Boolean values were read incorrectly:
+  // connect only when both neighboring points belong to the same safe segment.
+  return (
+    Number.isFinite(previousRow.pathSegmentId) &&
+    Number.isFinite(currentRow.pathSegmentId) &&
+    previousRow.pathSegmentId === currentRow.pathSegmentId
+  );
 }
 
 function mapXYPTPoint(row) {

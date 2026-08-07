@@ -7,7 +7,7 @@ import {
   setupDTQueryFromFolder
 } from './dtQuery.js?v=7';
 import { setupXCTOverlayFromFolder } from './xctOverlay.js?v=6';
-import { setupXYPTOverlayFromFolder } from './xyptOverlay.js?v=6';
+import { setupXYPTOverlayFromFolder } from './xyptOverlay.js?v=7';
 
 document.addEventListener('DOMContentLoaded', () => {
   const viewerElement = document.getElementById('viewerContainer');

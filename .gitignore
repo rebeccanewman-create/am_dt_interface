@@ -24,3 +24,7 @@ __pycache__/
 
 # Private AI backend configuration
 .env
+*.pyc
+data/raw/
+viewer_test/
+*.vdb
