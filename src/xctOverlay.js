@@ -27,11 +27,14 @@ const xctState = {
 
   overlayEnabled: true,
   showPoints: true,
-  showSurface: false
+  showSurface: true
 };
 
 export async function setupXCTOverlayFromFolder(viewer, files) {
   xctState.viewer = viewer;
+  xctState.overlayEnabled = true;
+  xctState.showPoints = true;
+  xctState.showSurface = true;
   xctState.registration = await loadDTRegistration(files);
   xctState.modelRoot =
     state.model ||
@@ -137,8 +140,8 @@ function setupXctControls() {
   if (overlayToggle) {
     updateXctOverlayToggleButton();
 
-    overlayToggle.onclick = () => {
-      xctState.overlayEnabled = !xctState.overlayEnabled;
+    overlayToggle.onchange = () => {
+      xctState.overlayEnabled = overlayToggle.checked;
       updateXctOverlayToggleButton();
       renderXctOverlay();
     };
@@ -388,13 +391,7 @@ function updateXctOverlayToggleButton() {
 
   if (!button) return;
 
-  if (xctState.overlayEnabled) {
-    button.textContent = 'Hide XCT overlay';
-    button.classList.remove('toggle-off');
-  } else {
-    button.textContent = 'Show XCT overlay';
-    button.classList.add('toggle-off');
-  }
+  button.checked = xctState.overlayEnabled;
 }
 
 function removeExistingXctGroups(viewer) {

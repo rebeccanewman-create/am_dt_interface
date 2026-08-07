@@ -215,6 +215,70 @@
       color: #cbd5e1;
     }
 
+    .overlay-checklist {
+      display: grid;
+      gap: 0.45rem;
+      margin: 0.75rem 0 1rem;
+    }
+
+    .overlay-check {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin: 0;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .overlay-check:hover {
+      border-color: var(--accent);
+    }
+
+    .overlay-check input {
+      flex: 0 0 auto;
+      margin: 0;
+    }
+
+    .overlay-check span {
+      flex: 1;
+      font-weight: 600;
+      font-size: 0.84rem;
+    }
+
+    .overlay-settings {
+      margin-top: 0.55rem;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.55);
+      overflow: hidden;
+    }
+
+    .overlay-settings summary {
+      padding: 0.7rem 0.8rem;
+      color: #dbeafe;
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 700;
+      list-style-position: inside;
+      user-select: none;
+    }
+
+    .overlay-settings summary:hover {
+      background: var(--panel-2);
+    }
+
+    .overlay-settings[open] summary {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .overlay-settings-body {
+      padding: 0.2rem 0.8rem 0.85rem;
+    }
+
     .viewer-shell {
       min-width: 0;
       min-height: 0;
@@ -492,145 +556,180 @@
         <div id="fileList" class="file-list"></div>
       </section>
 
-      <section class="panel">
-        <h2>3D Melt Pool Overlay</h2>
+      <section class="panel overlay-manager">
+        <h2>Layers &amp; Overlays</h2>
 
-        <p class="note">
-          Shows melt pool intensity/spreading points on the STL by part and layer range.
+        <p class="hint">
+          Check the layers to display. Expand a settings group only when you
+          need to change its part, layer, size, or color controls.
         </p>
 
-        <button id="meltPoolOverlayToggle" type="button">
-  Hide melt-pool overlay
-</button>
+        <div class="overlay-checklist" aria-label="Overlay visibility">
+          <label class="overlay-check">
+            <input id="meltPoolOverlayToggle" type="checkbox" checked />
+            <span>Melt-pool points</span>
+          </label>
 
-        <label for="stlPartSelect">
-          <strong>Part</strong>
-        </label>
-        <select id="stlPartSelect">
-          <option value="1">Part 1</option>
-          <option value="2">Part 2</option>
-          <option value="3">Part 3</option>
-          <option value="4">Part 4</option>
-        </select>
+          <label class="overlay-check">
+            <input id="xyptShowPoints" type="checkbox" disabled />
+            <span>XYPT points</span>
+          </label>
 
-        <div class="row-2">
-          <div>
-            <label for="stlStartLayerInput">
-              <strong>Start Layer</strong>
-            </label>
-            <input id="stlStartLayerInput" type="number" min="1" max="250" value="1" />
-          </div>
+          <label class="overlay-check">
+            <input id="xyptShowPath" type="checkbox" disabled />
+            <span>XYPT path</span>
+          </label>
 
-          <div>
-            <label for="stlEndLayerInput">
-              <strong>End Layer</strong>
-            </label>
-            <input id="stlEndLayerInput" type="number" min="1" max="250" value="1" />
-          </div>
+          <label class="overlay-check">
+            <input id="xctShowPoints" type="checkbox" checked />
+            <span>XCT candidate points</span>
+          </label>
+
+          <label class="overlay-check">
+            <input id="xctShowSurface" type="checkbox" checked />
+            <span>XCT surface</span>
+          </label>
+
+          <label class="overlay-check">
+            <input id="stlModelVisibleToggle" type="checkbox" />
+            <span>CAD STL</span>
+          </label>
         </div>
 
-        <label for="stlLayerSlider">
-          <strong>End Layer Slider: <span id="stlLayerLabel">1–1</span></strong>
-        </label>
-        <input id="stlLayerSlider" type="range" min="1" max="250" value="1" />
+        <details class="overlay-settings">
+          <summary>Melt-pool settings</summary>
+          <div class="overlay-settings-body">
+            <label for="stlPartSelect"><strong>Part</strong></label>
+            <select id="stlPartSelect">
+              <option value="1">Part 1</option>
+              <option value="2">Part 2</option>
+              <option value="3">Part 3</option>
+              <option value="4">Part 4</option>
+            </select>
 
-        <label for="stlColorBy">
-          <strong>Color By</strong>
-        </label>
-        <select id="stlColorBy">
-          <option value="heatmapValue">Combined heatmap value</option>
-          <option value="intensityScore">Intensity score</option>
-          <option value="spreadingScore">Spreading score</option>
-          <option value="meanIntensity">Mean intensity</option>
-          <option value="hotAreaPx">Hot area / spreading pixels</option>
-        </select>
+            <div class="row-2">
+              <div>
+                <label for="stlStartLayerInput"><strong>Start Layer</strong></label>
+                <input id="stlStartLayerInput" type="number" min="1" max="250" value="1" />
+              </div>
+              <div>
+                <label for="stlEndLayerInput"><strong>End Layer</strong></label>
+                <input id="stlEndLayerInput" type="number" min="1" max="250" value="1" />
+              </div>
+            </div>
 
-        <label for="stlPointSize">
-          <strong>Point Size</strong>
-        </label>
-<input id="stlPointSize" type="range" min="0.5" max="5" step="0.5" value="1.5" />
+            <label for="stlLayerSlider">
+              <strong>End Layer: <span id="stlLayerLabel">1–1</span></strong>
+            </label>
+            <input id="stlLayerSlider" type="range" min="1" max="250" value="1" />
 
-        <label>
-          <input id="stlModelVisibleToggle" type="checkbox" checked />
-          Show STL model
-        </label>
+            <label for="stlColorBy"><strong>Color By</strong></label>
+            <select id="stlColorBy">
+              <option value="heatmapValue">Combined heatmap value</option>
+              <option value="intensityScore">Intensity score</option>
+              <option value="spreadingScore">Spreading score</option>
+              <option value="meanIntensity">Mean intensity</option>
+              <option value="hotAreaPx">Hot area / spreading pixels</option>
+            </select>
 
-        <p id="stlOverlayStatus" class="note">
-          Load a part folder to show the 3D melt pool overlay.
-        </p>
+            <label for="stlPointSize"><strong>Point Size</strong></label>
+            <input id="stlPointSize" type="range" min="0.5" max="5" step="0.5" value="1.5" />
 
-        <div id="stlOverlayReadout" class="metadata-list"></div>
+            <p id="stlOverlayStatus" class="note">
+              Load a part folder to show the melt-pool overlay.
+            </p>
+            <div id="stlOverlayReadout" class="metadata-list"></div>
+          </div>
+        </details>
+
+        <details class="overlay-settings">
+          <summary>XYPT settings</summary>
+          <div class="overlay-settings-body">
+            <input id="xyptOverlayToggle" type="checkbox" hidden disabled />
+
+            <label>
+              <input id="xyptShowThroughModel" type="checkbox" disabled />
+              Show through model
+            </label>
+
+            <label for="xyptPartSelect"><strong>Part</strong></label>
+            <select id="xyptPartSelect" disabled>
+              <option value="1">Part 1</option>
+              <option value="2">Part 2</option>
+              <option value="3">Part 3</option>
+              <option value="4">Part 4</option>
+            </select>
+
+            <label for="xyptLayerInput"><strong>Layer</strong></label>
+            <input id="xyptLayerInput" type="number" min="1" max="250" value="250" disabled />
+
+            <label for="xyptLayerSlider">
+              <strong>Layer: <span id="xyptLayerLabel">250</span></strong>
+            </label>
+            <input id="xyptLayerSlider" type="range" min="1" max="250" value="250" disabled />
+
+            <label for="xyptColorBy"><strong>Point Color</strong></label>
+            <select id="xyptColorBy" disabled>
+              <option value="power">Laser power</option>
+              <option value="layer">Layer</option>
+              <option value="constant">Constant cyan</option>
+            </select>
+
+            <label for="xyptPointSize"><strong>Point Size</strong></label>
+            <input id="xyptPointSize" type="range" min="0.5" max="8" step="0.5" value="2" disabled />
+
+            <div id="xyptStatus" class="query-output">
+              Upload a package containing registered XYPT point data.
+            </div>
+            <div id="xyptReadout" class="metadata-list"></div>
+          </div>
+        </details>
+
+        <details class="overlay-settings">
+          <summary>XCT settings</summary>
+          <div class="overlay-settings-body">
+            <input id="xctOverlayToggle" type="checkbox" checked hidden />
+
+            <label for="xctPartSelect"><strong>Part</strong></label>
+            <select id="xctPartSelect">
+              <option value="1">Part 1</option>
+              <option value="2">Part 2</option>
+              <option value="3">Part 3</option>
+              <option value="4">Part 4</option>
+            </select>
+
+            <label><strong>Layer Range</strong></label>
+            <div class="layer-filter-row">
+              <div>
+                <label for="xctStartLayer">Start</label>
+                <input id="xctStartLayer" type="number" min="1" value="1" />
+              </div>
+              <div>
+                <label for="xctEndLayer">End</label>
+                <input id="xctEndLayer" type="number" min="1" value="250" />
+              </div>
+            </div>
+
+            <button id="xctApplyLayerFilter" type="button">
+              Apply XCT layer filter
+            </button>
+
+            <p id="xctLayerHint" class="hint">
+              Layer range will update after an XCT package is loaded.
+            </p>
+
+            <label for="xctPointSize"><strong>Point Size</strong></label>
+            <input id="xctPointSize" type="range" min="0.5" max="8" step="0.5" value="2" />
+
+            <label for="xctMinScore"><strong>Minimum Candidate Score</strong></label>
+            <input id="xctMinScore" type="range" min="0" max="1" step="0.05" value="0" />
+
+            <div id="xctStatus" class="query-output">
+              Upload an XCT-enhanced DT package to view XCT inspection data.
+            </div>
+          </div>
+        </details>
       </section>
-
-      <section class="panel">
-  <h2>XCT Inspection Overlay</h2>
-
-  <p class="hint">
-    Toggle XCT inspection points and surface STL data on the main STL model.
-  </p>
-
-  <button id="xctOverlayToggle" type="button">
-    Hide XCT overlay
-  </button>
-
-  <label>
-    <input id="xctShowPoints" type="checkbox" checked />
-    Show XCT candidate points
-  </label>
-
-  <label>
-    <input id="xctShowSurface" type="checkbox" />
-    Show XCT surface STL
-  </label>
-
-  <label for="xctPartSelect">
-    <strong>XCT part</strong>
-  </label>
-  <select id="xctPartSelect">
-    <option value="1">Part 1</option>
-    <option value="2">Part 2</option>
-    <option value="3">Part 3</option>
-    <option value="4">Part 4</option>
-  </select>
-
-  <label>
-    <strong>XCT layer range</strong>
-  </label>
-
-  <div class="layer-filter-row">
-    <div>
-      <label for="xctStartLayer">Start</label>
-      <input id="xctStartLayer" type="number" min="1" value="1" />
-    </div>
-
-    <div>
-      <label for="xctEndLayer">End</label>
-      <input id="xctEndLayer" type="number" min="1" value="250" />
-    </div>
-  </div>
-
-  <button id="xctApplyLayerFilter" type="button">
-    Apply XCT layer filter
-  </button>
-
-  <p id="xctLayerHint" class="hint">
-    Layer range will update after an XCT package is loaded.
-  </p>
-
-  <label for="xctPointSize">
-    <strong>XCT point size</strong>
-  </label>
-  <input id="xctPointSize" type="range" min="0.5" max="8" step="0.5" value="2" />
-
-  <label for="xctMinScore">
-    <strong>Minimum candidate score</strong>
-  </label>
-  <input id="xctMinScore" type="range" min="0" max="1" step="0.05" value="0" />
-
-  <div id="xctStatus" class="query-output">
-    Upload an XCT-enhanced DT package to view XCT inspection data.
-  </div>
-</section>
     </aside>
 
     
@@ -676,53 +775,90 @@
       <section class="panel">
 
 
-  <h2>Ask the Digital Twin</h2>
+  <div class="dt-query-heading">
+    <div>
+      <h2>Ask the Digital Twin</h2>
+      <p class="hint">
+        Ask about the build, parts, layers, data relationships,
+        registration, or general AM concepts.
+      </p>
+    </div>
+  </div>
 
-  <p class="hint">
-    Ask simple questions using the structured DT package files.
-  </p>
+  <div id="dtBackendStatus" class="dt-backend-status is-checking">
+    Checking AI backend…
+  </div>
 
   <label for="dtQuestionInput">
     <strong>Question</strong>
   </label>
-  <input
+  <textarea
     id="dtQuestionInput"
-    type="text"
-    placeholder="Example: Which part had the highest spread?"
-  />
+    rows="4"
+    placeholder="Example: Compare melt-pool intensity with XCT candidate score by layer for Part 1."
+  ></textarea>
 
-  <button id="dtAskButton" type="button">
-    Ask DT
-  </button>
-
-  <div class="suggestion-grid">
-    <button class="dt-suggestion" type="button" data-question="Is the DT package complete?">
-      Package status
+  <div class="dt-query-actions">
+    <button id="dtAskButton" class="primary-btn" type="button">
+      Ask DT
     </button>
-
-    <button class="dt-suggestion" type="button" data-question="Which part had the highest average intensity?">
-      Highest intensity
+    <button id="dtClearButton" type="button">
+      New conversation
     </button>
-
-    <button class="dt-suggestion" type="button" data-question="Which part had the highest average spread?">
-      Highest spread
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="What are the top layers for Part 1?">
-      Top layers
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="Summarize Part 3.">
-      Summarize part
-    </button>
-
-    <button class="dt-suggestion" type="button" data-question="What does intensity mean?">
-      Explain intensity
+    <button id="dtApplyViewerAction" type="button" hidden>
+      Show result in viewer
     </button>
   </div>
 
-  <div id="dtAnswerOutput" class="query-output">
-    Upload a DT package to ask questions.
+  <div class="suggestion-grid">
+    <button class="dt-suggestion" type="button"
+      data-question="What data and validation evidence are available in this digital twin package?">
+      Package evidence
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Compare the four parts by average melt-pool intensity and spread.">
+      Compare parts
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Which five layers of Part 1 have the highest average melt-pool heatmap value?">
+      Rank layers
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Summarize every available signal for Part 3, including limitations.">
+      Summarize part
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="How was the melt-pool data registered to the XCT datum frame, and what does display eligible mean?">
+      Registration
+    </button>
+
+    <button class="dt-suggestion" type="button"
+      data-question="Is there a layer-level relationship between melt-pool intensity and XCT candidate score for Part 1?">
+      Cross-data relationship
+    </button>
+  </div>
+
+  <details class="dt-connection-settings">
+    <summary>Private AI connection</summary>
+    <p class="hint">
+      This URL is not a secret. The NIST API key stays in the Python backend.
+    </p>
+    <label for="dtApiUrlInput"><strong>Backend URL</strong></label>
+    <input
+      id="dtApiUrlInput"
+      type="url"
+      value="http://127.0.0.1:8001"
+      spellcheck="false"
+    />
+    <button id="dtConnectButton" type="button">Connect</button>
+  </details>
+
+  <div id="dtAnswerOutput" class="query-output dt-answer-output">
+    Upload a DT package and start the private query backend.
   </div>
 </section>
 
@@ -773,6 +909,6 @@
     <div id="experimentSummary"></div>
   </div>
 
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js?v=6"></script>
 </body>
 </html>

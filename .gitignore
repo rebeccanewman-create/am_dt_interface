@@ -21,3 +21,10 @@ models/
 # Python cache
 __pycache__/
 *.py[cod]
+
+# Private AI backend configuration
+.env
+*.pyc
+data/raw/
+viewer_test/
+*.vdb

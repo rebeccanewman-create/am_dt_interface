@@ -1,9 +1,13 @@
 import { ModelViewer } from './viewer.js';
 import { state } from './state.js';
-import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js';
+import { setupMeltPoolStlOverlayFromFolder } from './meltPoolStlOverlay.js?v=6';
 import { setupPartComparisonFromFolder } from './partComparison.js';
-import { setupDTQueryFromFolder } from './dtQuery.js';
-import { setupXCTOverlayFromFolder } from './xctOverlay.js';
+import {
+  initializeDTQueryUI,
+  setupDTQueryFromFolder
+} from './dtQuery.js?v=7';
+import { setupXCTOverlayFromFolder } from './xctOverlay.js?v=6';
+import { setupXYPTOverlayFromFolder } from './xyptOverlay.js?v=7';
 
 document.addEventListener('DOMContentLoaded', () => {
   const viewerElement = document.getElementById('viewerContainer');
@@ -15,6 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const viewer = new ModelViewer(viewerElement);
 
+  initializeDTQueryUI();
   setupPartFolderChooser(viewer);
   setupFullscreenButton();
   setupThemeButton();
@@ -78,6 +83,19 @@ function setupPartFolderChooser(viewer) {
       const overlayStatus = document.getElementById('stlOverlayStatus');
       if (overlayStatus) {
         overlayStatus.textContent = '3D overlay failed to load. Check the console for details.';
+      }
+    }
+
+    try {
+      await setupXYPTOverlayFromFolder(viewer, files);
+      console.log('XYPT point and path overlays loaded.');
+    } catch (error) {
+      console.error('XYPT overlay load error:', error);
+
+      const xyptStatus = document.getElementById('xyptStatus');
+      if (xyptStatus) {
+        xyptStatus.textContent =
+          'XYPT overlays failed to load. Check the console for details.';
       }
     }
 
@@ -160,6 +178,8 @@ function renderFileList(files) {
       name.includes('validation_report') ||
       name.includes('dt_query_index') ||
       name.includes('meltpool_points_master') ||
+      name.includes('xypt_points_master') ||
+      name.includes('xypt_overlay_report') ||
       name.includes('part_summary') ||
       name.includes('layer_summary') ||
       name.includes('top_signal_layers') ||
@@ -186,6 +206,7 @@ function renderFileList(files) {
 function resetPageMessages() {
   const comparisonSummary = document.getElementById('partComparisonSummary');
   const overlayStatus = document.getElementById('stlOverlayStatus');
+  const xyptStatus = document.getElementById('xyptStatus');
   const dtOutput = document.getElementById('dtAnswerOutput');
 
   if (comparisonSummary) {
@@ -194,6 +215,10 @@ function resetPageMessages() {
 
   if (overlayStatus) {
     overlayStatus.textContent = 'Loading 3D melt pool overlay...';
+  }
+
+  if (xyptStatus) {
+    xyptStatus.textContent = 'Loading XYPT point and path overlays...';
   }
 
   if (dtOutput) {

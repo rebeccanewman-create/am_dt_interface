@@ -240,6 +240,41 @@ strain = elongation / span
 
 These are global specimen-level values. They are useful for tensile-test interpretation but are not the same as local von Mises stress from FEA.
 
+## XYPT point and path overlays
+
+The interface supports registered XYPT point and ordered-path overlays through:
+
+- `scripts/add_xypt_overlays_to_package.py`
+- `src/xyptOverlay.js`
+
+The Python builder reads one XYPT file per layer, keeps the configured trigger
+rows, assigns them to Parts 1–4, and uniformly retains 250 ordered rows per
+part by default. It then applies the existing per-part XCT datum transform.
+The browser therefore loads 1,000 XYPT points per layer and renders one
+selected part and layer at a time. See `XYPT_OVERLAY_GUIDE.md` for setup and
+validation instructions.
+
+## Private AI query backend
+
+The **Ask the Digital Twin** panel can connect to a private Python backend
+that keeps the LLM credential out of GitHub Pages. The backend provides
+validated, read-only tools for package metadata, melt-pool data, XYPT, XCT,
+registration, part/layer comparisons, and cross-dataset relationships.
+
+It supports an OpenAI-compatible NIST private LLM endpoint through environment
+variables. If no LLM credential is configured, deterministic query tools still
+work without AI-generated interpretation.
+
+Start with:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item .env.example .env
+```
+
+Then follow [DT_QUERY_AI_GUIDE.md](DT_QUERY_AI_GUIDE.md). Never place the NIST
+API key in `src/`, `index.html`, GitHub Pages, or any committed file.
+
 
 
 
